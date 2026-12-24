@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AudioStream AI</string>
+    <string name="playback_channel_name">Audio Playback</string>
+    <string name="download_channel_name">Episode Downloads</string>
+    <string name="transcription_channel_name">Whisper Transcription</string>
+</resources>
