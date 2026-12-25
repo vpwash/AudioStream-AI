@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import com.audiostream.ai.ai.AiCoreStatus
 import com.audiostream.ai.ai.WhisperModelDownloadState
 import com.audiostream.ai.data.local.AppPreferences
+import com.audiostream.ai.data.local.DownloadDeletePolicy
 import com.audiostream.ai.data.local.WhisperModelType
 import com.audiostream.ai.ui.theme.AiCoreViolet
 import com.audiostream.ai.ui.theme.ErrorRose
@@ -57,6 +58,8 @@ fun SettingsScreen(
     onDownloadAiCore: () -> Unit,
     onToggleWifiOnly: (Boolean) -> Unit,
     onToggleAutoDownloadNewestPodcasts: (Boolean) -> Unit,
+    onSelectDefaultAutoDownloadCount: (Int) -> Unit,
+    onSelectDefaultDeletePolicy: (DownloadDeletePolicy) -> Unit,
     onToggleAutoDeleteFinished: (Boolean) -> Unit,
     onSelectMaxKeptDownloads: (Int) -> Unit,
     onToggleAutoScanForeground: (Boolean) -> Unit,
@@ -204,16 +207,47 @@ fun SettingsScreen(
                 ToggleRow(
                     title = "Auto-Download Newest Podcasts",
                     subtitle = if (state.wifiOnlyDownloads) {
-                        "Auto-download & transcribe the latest episode of each RSS podcast on Wi-Fi for AI ad-skipping"
+                        "Global RSS fallback on Wi-Fi (you can also toggle download per podcast or YouTube channel)"
                     } else {
-                        "Auto-download & transcribe the latest episode of each RSS podcast for AI ad-skipping"
+                        "Global RSS fallback (you can also toggle download per podcast or YouTube channel)"
                     },
                     checked = state.autoDownloadNewestPodcasts,
                     onCheckedChange = onToggleAutoDownloadNewestPodcasts
                 )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text("Default Episodes to Download", style = MaterialTheme.typography.bodyMedium)
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AppPreferences.DOWNLOAD_COUNT_OPTIONS.forEach { count ->
+                        FilterChip(
+                            selected = state.defaultAutoDownloadCount == count,
+                            onClick = { onSelectDefaultAutoDownloadCount(count) },
+                            label = { Text("$count") }
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Text("Default: When to Delete Downloads", style = MaterialTheme.typography.bodyMedium)
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    DownloadDeletePolicy.GLOBAL_OPTIONS.forEach { policy ->
+                        FilterChip(
+                            selected = state.defaultDeletePolicy == policy,
+                            onClick = { onSelectDefaultDeletePolicy(policy) },
+                            label = { Text(policy.label) }
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
                 ToggleRow(
                     title = "Auto-Delete Finished Downloads",
-                    subtitle = "Remove local MP3 and transcript chunks once an episode is played",
+                    subtitle = "Shortcut for setting default delete policy to After Played",
                     checked = state.autoDeleteFinishedDownloads,
                     onCheckedChange = onToggleAutoDeleteFinished
                 )

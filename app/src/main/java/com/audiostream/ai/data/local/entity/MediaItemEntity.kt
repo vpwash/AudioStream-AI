@@ -34,7 +34,8 @@ data class MediaItemEntity(
     val lastPositionMs: Long = 0L,
     val isPlayed: Boolean = false,
     val queueOrder: Long = 0L,
-    val aiSummaryJson: String? = null
+    val aiSummaryJson: String? = null,
+    val downloadedAt: Long = 0L
 ) {
     companion object {
         const val TYPE_PODCAST = "PODCAST"

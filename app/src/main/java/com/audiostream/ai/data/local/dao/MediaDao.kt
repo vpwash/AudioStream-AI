@@ -39,8 +39,13 @@ interface MediaDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(item: MediaItemEntity)
 
-    @Query("UPDATE media_items SET downloadStatus = :status, localFilePath = :localFilePath WHERE id = :id")
-    suspend fun updateDownloadState(id: String, status: String, localFilePath: String?)
+    @Query("UPDATE media_items SET downloadStatus = :status, localFilePath = :localFilePath, downloadedAt = :downloadedAt WHERE id = :id")
+    suspend fun updateDownloadState(
+        id: String,
+        status: String,
+        localFilePath: String?,
+        downloadedAt: Long = 0L
+    )
 
     @Query("UPDATE media_items SET transcriptionStatus = :status WHERE id = :id")
     suspend fun updateTranscriptionStatus(id: String, status: String)

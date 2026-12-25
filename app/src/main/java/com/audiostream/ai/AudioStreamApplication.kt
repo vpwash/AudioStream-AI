@@ -11,6 +11,10 @@ import com.audiostream.ai.data.remote.PodcastSearchApi
 import com.audiostream.ai.data.remote.SponsorBlockApi
 import com.audiostream.ai.data.remote.YouTubeRepository
 import com.audiostream.ai.media.PlaybackEventBus
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import org.schabi.newpipe.extractor.NewPipe
 import java.util.concurrent.TimeUnit
@@ -50,7 +54,10 @@ class AudioStreamApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
-        container.repository.syncAutoDownloadSchedule()
         NewPipe.init(NewPipeDownloader(container.okHttpClient))
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            container.repository.syncAutoDownloadSchedule()
+            container.repository.enforceAllDeletionPolicies()
+        }
     }
 }

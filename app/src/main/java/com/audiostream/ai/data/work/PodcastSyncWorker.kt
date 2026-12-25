@@ -18,11 +18,9 @@ class PodcastSyncWorker(
 
     override suspend fun doWork(): Result {
         val app = applicationContext as AudioStreamApplication
-        if (!app.container.preferences.autoDownloadNewestPodcasts.value) {
-            return Result.success()
-        }
         return runCatching {
-            app.container.repository.refreshPodcastFeeds()
+            app.container.repository.refreshAutoDownloadEnabledFeeds()
+            app.container.repository.syncAutoDownloadSchedule()
             Result.success()
         }.getOrElse {
             Result.retry()

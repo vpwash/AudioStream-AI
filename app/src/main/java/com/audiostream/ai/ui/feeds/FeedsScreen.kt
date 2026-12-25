@@ -62,6 +62,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.audiostream.ai.data.local.DownloadDeletePolicy
 import com.audiostream.ai.data.local.entity.FeedSourceEntity
 import com.audiostream.ai.data.remote.SearchResultKind
 import com.audiostream.ai.data.remote.SearchScope
@@ -83,7 +84,7 @@ fun FeedsScreen(
     onImportOpml: (java.io.InputStream) -> Unit,
     onRefreshAll: () -> Unit,
     onDeleteFeed: (FeedSourceEntity) -> Unit,
-    onUpdateShowDefaults: (String, Float?, Int, Int) -> Unit,
+    onUpdateShowDefaults: (String, Float?, Int, Int, Boolean, Int, DownloadDeletePolicy) -> Unit,
     onSearchQueryChanged: (String) -> Unit,
     onSearchScopeSelected: (SearchScope) -> Unit,
     onExecuteSearch: () -> Unit,
@@ -374,11 +375,11 @@ fun FeedsScreen(
     }
 
     editingFeed?.let { feed ->
-        ShowDefaultsDialog(
+        ShowSettingsDialog(
             feed = feed,
             onDismiss = { editingFeed = null },
-            onSave = { speed, introSec, outroSec ->
-                onUpdateShowDefaults(feed.id, speed, introSec, outroSec)
+            onSave = { speed, introSec, outroSec, autoDl, dlCount, delPolicy ->
+                onUpdateShowDefaults(feed.id, speed, introSec, outroSec, autoDl, dlCount, delPolicy)
                 editingFeed = null
             }
         )
@@ -479,80 +480,13 @@ private fun SearchResultCard(
 }
 
 @Composable
-private fun ShowDefaultsDialog(
-    feed: FeedSourceEntity,
-    onDismiss: () -> Unit,
-    onSave: (Float?, Int, Int) -> Unit
-) {
-    var selectedSpeed by remember { mutableStateOf(feed.playbackSpeed) }
-    var introText by remember { mutableStateOf(if (feed.introSkipSec > 0) feed.introSkipSec.toString() else "") }
-    var outroText by remember { mutableStateOf(if (feed.outroSkipSec > 0) feed.outroSkipSec.toString() else "") }
-    val speeds = listOf<Float?>(null, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = Slate900,
-        title = { Text("Show Defaults") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(feed.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("Default Playback Speed", style = MaterialTheme.typography.labelMedium)
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    speeds.forEach { spd ->
-                        FilterChip(
-                            selected = selectedSpeed == spd,
-                            onClick = { selectedSpeed = spd },
-                            label = { Text(if (spd == null) "Default" else "${spd}x") }
-                        )
-                    }
-                }
-                OutlinedTextField(
-                    value = introText,
-                    onValueChange = { introText = it.filter(Char::isDigit).take(3) },
-                    label = { Text("Skip Intro (seconds)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = outroText,
-                    onValueChange = { outroText = it.filter(Char::isDigit).take(3) },
-                    label = { Text("Skip Outro (seconds)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    onSave(
-                        selectedSpeed,
-                        introText.toIntOrNull() ?: 0,
-                        outroText.toIntOrNull() ?: 0
-                    )
-                }
-            ) {
-                Text("Save")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
-            }
-        }
-    )
-}
-
-@Composable
 private fun FeedSourceCard(
     feed: FeedSourceEntity,
     onEditDefaults: () -> Unit,
     onDelete: () -> Unit
 ) {
     val isYouTube = feed.type != FeedSourceEntity.TYPE_PODCAST_RSS
+    val deleteLabel = DownloadDeletePolicy.fromId(feed.deletePolicy).label
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -600,6 +534,23 @@ private fun FeedSourceCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = if (isYouTube) SponsorAmber else Indigo400
             )
+            if (feed.autoDownloadEnabled) {
+                Text(
+                    text = "Auto-DL: ${feed.autoDownloadCount} latest • Delete: $deleteLabel",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SuccessEmerald,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            } else if (feed.deletePolicy != DownloadDeletePolicy.USE_GLOBAL.id) {
+                Text(
+                    text = "Delete: $deleteLabel",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Slate400,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
         IconButton(onClick = onEditDefaults, modifier = Modifier.size(48.dp)) {
             Icon(

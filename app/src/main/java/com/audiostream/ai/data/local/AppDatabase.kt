@@ -22,7 +22,7 @@ import com.audiostream.ai.data.local.entity.TranscriptChunkEntity
         SkipSegmentEntity::class,
         TranscriptChunkEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -43,6 +43,15 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE feed_sources ADD COLUMN autoDownloadEnabled INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE feed_sources ADD COLUMN autoDownloadCount INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE feed_sources ADD COLUMN deletePolicy TEXT NOT NULL DEFAULT 'USE_GLOBAL'")
+                db.execSQL("ALTER TABLE media_items ADD COLUMN downloadedAt INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         @Volatile
         private var instance: AppDatabase? = null
 
@@ -52,7 +61,7 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "audiostream_ai.db"
-                ).addMigrations(MIGRATION_1_2)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { instance = it }

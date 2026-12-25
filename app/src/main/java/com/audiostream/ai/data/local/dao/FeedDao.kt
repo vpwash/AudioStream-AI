@@ -25,17 +25,39 @@ interface FeedDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(source: FeedSourceEntity)
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIgnore(source: FeedSourceEntity): Long
+
+    @Query("UPDATE feed_sources SET title = :title, url = :url, artworkUrl = :artworkUrl, lastSyncedAt = :lastSyncedAt WHERE id = :id")
+    suspend fun updateMetadata(
+        id: String,
+        title: String,
+        url: String,
+        artworkUrl: String?,
+        lastSyncedAt: Long
+    )
+
+    @Query("SELECT COUNT(*) FROM feed_sources WHERE autoDownloadEnabled = 1")
+    suspend fun countAutoDownloadEnabled(): Int
+
     @Delete
     suspend fun delete(source: FeedSourceEntity)
 
     @Query("UPDATE feed_sources SET lastSyncedAt = :timestamp WHERE id = :id")
     suspend fun updateLastSynced(id: String, timestamp: Long)
 
-    @Query("UPDATE feed_sources SET playbackSpeed = :playbackSpeed, introSkipSec = :introSkipSec, outroSkipSec = :outroSkipSec WHERE id = :id")
+    @Query(
+        "UPDATE feed_sources SET playbackSpeed = :playbackSpeed, introSkipSec = :introSkipSec, " +
+            "outroSkipSec = :outroSkipSec, autoDownloadEnabled = :autoDownloadEnabled, " +
+            "autoDownloadCount = :autoDownloadCount, deletePolicy = :deletePolicy WHERE id = :id"
+    )
     suspend fun updateShowDefaults(
         id: String,
         playbackSpeed: Float?,
         introSkipSec: Int,
-        outroSkipSec: Int
+        outroSkipSec: Int,
+        autoDownloadEnabled: Boolean,
+        autoDownloadCount: Int,
+        deletePolicy: String
     )
 }

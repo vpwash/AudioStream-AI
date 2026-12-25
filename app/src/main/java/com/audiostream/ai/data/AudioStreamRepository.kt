@@ -3,6 +3,7 @@ package com.audiostream.ai.data
 import android.content.Context
 import com.audiostream.ai.data.local.AppDatabase
 import com.audiostream.ai.data.local.AppPreferences
+import com.audiostream.ai.data.local.DownloadDeletePolicy
 import com.audiostream.ai.data.local.entity.FeedSourceEntity
 import com.audiostream.ai.data.local.entity.MediaItemEntity
 import com.audiostream.ai.data.local.entity.SkipSegmentEntity
@@ -59,14 +60,39 @@ class AudioStreamRepository(
         sourceId: String,
         playbackSpeed: Float?,
         introSkipSec: Int,
-        outroSkipSec: Int
+        outroSkipSec: Int,
+        autoDownloadEnabled: Boolean,
+        autoDownloadCount: Int,
+        deletePolicy: DownloadDeletePolicy
     ) = withContext(Dispatchers.IO) {
+        val clampedCount = autoDownloadCount.coerceIn(1, 50)
         feedDao.updateShowDefaults(
             id = sourceId,
             playbackSpeed = playbackSpeed?.coerceIn(0.75f, 2.5f),
             introSkipSec = introSkipSec.coerceIn(0, 600),
-            outroSkipSec = outroSkipSec.coerceIn(0, 600)
+            outroSkipSec = outroSkipSec.coerceIn(0, 600),
+            autoDownloadEnabled = autoDownloadEnabled,
+            autoDownloadCount = clampedCount,
+            deletePolicy = deletePolicy.id
         )
+        syncAutoDownloadSchedule()
+        if (autoDownloadEnabled) {
+            enqueueAutoDownloadsForSource(sourceId)
+        }
+        enforceDeletionPolicyForSource(sourceId)
+    }
+
+    private suspend fun upsertSourcePreservingSettings(source: FeedSourceEntity) {
+        val insertedId = feedDao.insertIgnore(source)
+        if (insertedId == -1L) {
+            feedDao.updateMetadata(
+                id = source.id,
+                title = source.title,
+                url = source.url,
+                artworkUrl = source.artworkUrl,
+                lastSyncedAt = source.lastSyncedAt
+            )
+        }
     }
 
     suspend fun searchSources(query: String, scope: SearchScope): Result<List<SourceSearchResult>> =
@@ -110,8 +136,9 @@ class AudioStreamRepository(
             }
             if (YouTubeRepository.isYouTubeUrl(url)) {
                 val parsed = youTubeRepository.fetchFromUrl(url)
-                feedDao.upsert(parsed.source)
+                upsertSourcePreservingSettings(parsed.source)
                 mediaDao.insertAllIgnore(parsed.items)
+                enqueueAutoDownloadsForSource(parsed.source.id)
                 parsed.source
             } else {
                 addOrRefreshRss(url, existingSourceId = null)
@@ -144,8 +171,11 @@ class AudioStreamRepository(
                 mediaDao.getBySource(source.id).size
             } else if (source.id != YouTubeRepository.SINGLE_VIDEOS_SOURCE_ID) {
                 val parsed = youTubeRepository.fetchFromUrl(source.url)
-                feedDao.upsert(parsed.source.copy(id = source.id, lastSyncedAt = System.currentTimeMillis()))
+                upsertSourcePreservingSettings(
+                    parsed.source.copy(id = source.id, lastSyncedAt = System.currentTimeMillis())
+                )
                 mediaDao.insertAllIgnore(parsed.items.map { it.copy(sourceId = source.id) })
+                enqueueAutoDownloadsForSource(source.id)
                 mediaDao.getBySource(source.id).size
             } else {
                 mediaDao.getBySource(source.id).size
@@ -163,8 +193,11 @@ class AudioStreamRepository(
                     refreshed++
                 } else if (source.id != YouTubeRepository.SINGLE_VIDEOS_SOURCE_ID) {
                     val parsed = youTubeRepository.fetchFromUrl(source.url)
-                    feedDao.upsert(parsed.source.copy(id = source.id, lastSyncedAt = System.currentTimeMillis()))
+                    upsertSourcePreservingSettings(
+                        parsed.source.copy(id = source.id, lastSyncedAt = System.currentTimeMillis())
+                    )
                     mediaDao.insertAllIgnore(parsed.items.map { it.copy(sourceId = source.id) })
+                    enqueueAutoDownloadsForSource(source.id)
                     refreshed++
                 }
             } catch (_: Exception) {
@@ -188,21 +221,77 @@ class AudioStreamRepository(
         refreshed
     }
 
-    suspend fun enqueueAutoDownloadsForNewestPodcasts(): Int = withContext(Dispatchers.IO) {
-        val items = mediaDao.getByType(MediaItemEntity.TYPE_PODCAST)
-        val candidates = AutoDownloadPolicy.selectNewestPodcastsToDownload(items)
+    suspend fun refreshAutoDownloadEnabledFeeds(): Int = withContext(Dispatchers.IO) {
+        var refreshed = 0
+        val globalPodcastAutoDownload = preferences.autoDownloadNewestPodcasts.value
+        val sources = feedDao.getAll()
+        for (source in sources) {
+            val shouldSync = source.autoDownloadEnabled ||
+                (globalPodcastAutoDownload && source.type == FeedSourceEntity.TYPE_PODCAST_RSS)
+            if (!shouldSync || source.id == YouTubeRepository.SINGLE_VIDEOS_SOURCE_ID) continue
+            try {
+                if (source.type == FeedSourceEntity.TYPE_PODCAST_RSS) {
+                    addOrRefreshRss(source.url, existingSourceId = source.id)
+                } else {
+                    val parsed = youTubeRepository.fetchFromUrl(source.url)
+                    upsertSourcePreservingSettings(
+                        parsed.source.copy(id = source.id, lastSyncedAt = System.currentTimeMillis())
+                    )
+                    mediaDao.insertAllIgnore(parsed.items.map { it.copy(sourceId = source.id) })
+                    enqueueAutoDownloadsForSource(source.id)
+                }
+                refreshed++
+            } catch (_: Exception) {
+                // Skip failing feed without aborting remaining feeds
+            }
+        }
+        enforceAllDeletionPolicies()
+        refreshed
+    }
+
+    suspend fun enqueueAutoDownloadsForSource(sourceId: String): Int = withContext(Dispatchers.IO) {
+        val source = feedDao.getById(sourceId) ?: return@withContext 0
+        val items = mediaDao.getBySource(sourceId)
+        val candidates = AutoDownloadPolicy.selectEpisodesToDownloadForSource(
+            source = source,
+            items = items,
+            globalAutoDownloadPodcasts = preferences.autoDownloadNewestPodcasts.value,
+            globalDefaultCount = preferences.defaultAutoDownloadCount.value
+        )
         for (candidate in candidates) {
             enqueueDownload(candidate.id)
         }
         candidates.size
     }
 
-    fun syncAutoDownloadSchedule() {
+    suspend fun enqueueAutoDownloadsForNewestPodcasts(): Int = withContext(Dispatchers.IO) {
+        var total = 0
+        for (source in feedDao.getAll()) {
+            total += enqueueAutoDownloadsForSource(source.id)
+        }
+        total
+    }
+
+    suspend fun syncAutoDownloadSchedule() = withContext(Dispatchers.IO) {
+        val anyChannelAutoDownload = feedDao.countAutoDownloadEnabled() > 0
+        val globalDeletePolicy = preferences.defaultDeletePolicy.value
+        val hasAgeDeletePolicy = isAgeBasedDeletePolicy(globalDeletePolicy) ||
+            feedDao.getAll().any { isAgeBasedDeletePolicy(DownloadDeletePolicy.fromId(it.deletePolicy)) }
+        val shouldSchedule = preferences.autoDownloadNewestPodcasts.value ||
+            anyChannelAutoDownload ||
+            hasAgeDeletePolicy
+
         PodcastSyncWorker.syncSchedule(
             context = context,
-            enabled = preferences.autoDownloadNewestPodcasts.value,
+            enabled = shouldSchedule,
             wifiOnly = preferences.wifiOnlyDownloads.value
         )
+    }
+
+    private fun isAgeBasedDeletePolicy(policy: DownloadDeletePolicy): Boolean {
+        return policy == DownloadDeletePolicy.AFTER_24_HOURS ||
+            policy == DownloadDeletePolicy.AFTER_7_DAYS ||
+            policy == DownloadDeletePolicy.AFTER_30_DAYS
     }
 
     private suspend fun addOrRefreshRss(url: String, existingSourceId: String?): FeedSourceEntity {
@@ -220,14 +309,9 @@ class AudioStreamRepository(
                 rssParser.parseRss(stream, url, existingSourceId)
             }
         }
-        feedDao.upsert(parsed.source)
+        upsertSourcePreservingSettings(parsed.source)
         mediaDao.insertAllIgnore(parsed.episodes)
-        if (preferences.autoDownloadNewestPodcasts.value) {
-            val persisted = mediaDao.getBySource(parsed.source.id)
-            for (candidate in AutoDownloadPolicy.selectNewestPodcastsToDownload(persisted)) {
-                enqueueDownload(candidate.id)
-            }
-        }
+        enqueueAutoDownloadsForSource(parsed.source.id)
         return parsed.source
     }
 
@@ -267,48 +351,63 @@ class AudioStreamRepository(
         activePlayingMediaId: String? = null
     ) = withContext(Dispatchers.IO) {
         mediaDao.updatePlayedStatus(mediaId, isPlayed)
-        if (isPlayed && preferences.autoDeleteFinishedDownloads.value && mediaId != activePlayingMediaId) {
-            val item = mediaDao.getById(mediaId)
-            if (item != null && item.downloadStatus == MediaItemEntity.DOWNLOAD_DOWNLOADED) {
-                deleteDownload(item)
-            }
+        if (isPlayed && mediaId != activePlayingMediaId) {
+            cleanupFinishedDownloadIfNeeded(mediaId)
         }
     }
 
     suspend fun cleanupFinishedDownloadIfNeeded(mediaId: String) = withContext(Dispatchers.IO) {
-        if (!preferences.autoDeleteFinishedDownloads.value) return@withContext
         val item = mediaDao.getById(mediaId) ?: return@withContext
-        if (item.isPlayed && item.downloadStatus == MediaItemEntity.DOWNLOAD_DOWNLOADED) {
+        if (!item.isPlayed || item.downloadStatus != MediaItemEntity.DOWNLOAD_DOWNLOADED) return@withContext
+        val source = feedDao.getById(item.sourceId) ?: return@withContext
+        val effectivePolicy = StorageRetentionPolicy.resolveEffectiveDeletePolicy(
+            channelPolicyId = source.deletePolicy,
+            globalPolicy = preferences.defaultDeletePolicy.value
+        )
+        if (effectivePolicy == DownloadDeletePolicy.AFTER_PLAYED) {
             deleteDownload(item)
         }
+    }
+
+    suspend fun enforceDeletionPolicyForSource(
+        sourceId: String,
+        activePlayingMediaId: String? = null,
+        nowMs: Long = System.currentTimeMillis()
+    ): Int = withContext(Dispatchers.IO) {
+        val source = feedDao.getById(sourceId) ?: return@withContext 0
+        val downloaded = mediaDao.getDownloadedBySource(sourceId)
+        val toDelete = StorageRetentionPolicy.selectDownloadsToDeleteForSource(
+            source = source,
+            downloadedItems = downloaded,
+            globalPolicy = preferences.defaultDeletePolicy.value,
+            globalMaxKeptPerFeed = preferences.maxKeptDownloadsPerFeed.value,
+            nowMs = nowMs,
+            activePlayingMediaId = activePlayingMediaId
+        )
+        for (item in toDelete) {
+            deleteDownload(item)
+        }
+        toDelete.size
+    }
+
+    suspend fun enforceAllDeletionPolicies(
+        activePlayingMediaId: String? = null,
+        nowMs: Long = System.currentTimeMillis()
+    ): Int = withContext(Dispatchers.IO) {
+        var deleted = 0
+        for (source in feedDao.getAll()) {
+            deleted += enforceDeletionPolicyForSource(source.id, activePlayingMediaId, nowMs)
+        }
+        deleted
     }
 
     suspend fun enforceRetentionLimitForSource(
         sourceId: String,
         activePlayingMediaId: String? = null
-    ): Int = withContext(Dispatchers.IO) {
-        val maxKept = preferences.maxKeptDownloadsPerFeed.value
-        if (maxKept <= 0) return@withContext 0
-        val downloaded = mediaDao.getDownloadedBySource(sourceId)
-        val toPrune = StorageRetentionPolicy.selectDownloadsToPrune(
-            downloadedForSource = downloaded,
-            maxKeptPerFeed = maxKept,
-            activePlayingMediaId = activePlayingMediaId
-        )
-        for (item in toPrune) {
-            deleteDownload(item)
-        }
-        toPrune.size
-    }
+    ): Int = enforceDeletionPolicyForSource(sourceId, activePlayingMediaId)
 
     suspend fun enforceRetentionAcrossAllPodcasts(activePlayingMediaId: String? = null): Int =
-        withContext(Dispatchers.IO) {
-            var pruned = 0
-            for (source in feedDao.getByType(FeedSourceEntity.TYPE_PODCAST_RSS)) {
-                pruned += enforceRetentionLimitForSource(source.id, activePlayingMediaId)
-            }
-            pruned
-        }
+        enforceAllDeletionPolicies(activePlayingMediaId)
 
     suspend fun enqueuePendingTranscriptions(): Int = withContext(Dispatchers.IO) {
         val pending = mediaDao.getDownloadedPendingTranscription()

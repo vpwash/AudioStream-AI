@@ -99,14 +99,15 @@ class EpisodeDownloadWorker(
             mediaDao.updateDownloadState(
                 id = mediaId,
                 status = MediaItemEntity.DOWNLOAD_DOWNLOADED,
-                localFilePath = outputFile.absolutePath
+                localFilePath = outputFile.absolutePath,
+                downloadedAt = System.currentTimeMillis()
             )
 
             // Automatically chain offline Whisper transcription
             TranscriptionWorker.enqueue(applicationContext, mediaId)
 
-            // Enforce per-feed download retention limit if configured
-            app.container.repository.enforceRetentionLimitForSource(item.sourceId)
+            // Enforce per-channel and global download deletion policies
+            app.container.repository.enforceDeletionPolicyForSource(item.sourceId)
 
             Result.success()
         } catch (_: Exception) {

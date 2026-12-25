@@ -3,6 +3,7 @@ package com.audiostream.ai.ui.feeds
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.audiostream.ai.data.AudioStreamRepository
+import com.audiostream.ai.data.local.DownloadDeletePolicy
 import com.audiostream.ai.data.local.entity.FeedSourceEntity
 import com.audiostream.ai.data.remote.SearchScope
 import com.audiostream.ai.data.remote.SourceSearchResult
@@ -187,16 +188,22 @@ class FeedsViewModel(
         sourceId: String,
         playbackSpeed: Float?,
         introSkipSec: Int,
-        outroSkipSec: Int
+        outroSkipSec: Int,
+        autoDownloadEnabled: Boolean,
+        autoDownloadCount: Int,
+        deletePolicy: DownloadDeletePolicy
     ) {
         viewModelScope.launch {
             repository.updateShowDefaults(
                 sourceId = sourceId,
                 playbackSpeed = playbackSpeed,
                 introSkipSec = introSkipSec,
-                outroSkipSec = outroSkipSec
+                outroSkipSec = outroSkipSec,
+                autoDownloadEnabled = autoDownloadEnabled,
+                autoDownloadCount = autoDownloadCount,
+                deletePolicy = deletePolicy
             )
-            statusMessage.value = "Updated show defaults"
+            statusMessage.value = "Updated channel settings"
         }
     }
 

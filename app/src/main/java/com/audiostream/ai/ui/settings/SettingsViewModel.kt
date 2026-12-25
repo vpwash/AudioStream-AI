@@ -8,6 +8,7 @@ import com.audiostream.ai.ai.WhisperModelDownloadState
 import com.audiostream.ai.ai.WhisperModelManager
 import com.audiostream.ai.data.AudioStreamRepository
 import com.audiostream.ai.data.local.AppPreferences
+import com.audiostream.ai.data.local.DownloadDeletePolicy
 import com.audiostream.ai.data.local.WhisperModelType
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -21,6 +22,8 @@ data class SettingsUiState(
     val aiCoreDownloadProgress: Float = 0f,
     val wifiOnlyDownloads: Boolean = true,
     val autoDownloadNewestPodcasts: Boolean = false,
+    val defaultAutoDownloadCount: Int = 1,
+    val defaultDeletePolicy: DownloadDeletePolicy = DownloadDeletePolicy.NEVER,
     val autoDeleteFinishedDownloads: Boolean = false,
     val maxKeptDownloadsPerFeed: Int = 0,
     val autoScanAdsOnForeground: Boolean = false,
@@ -52,11 +55,11 @@ class SettingsViewModel(
     private val downloadPrefsFlow = combine(
         preferences.wifiOnlyDownloads,
         preferences.autoDownloadNewestPodcasts,
-        preferences.autoDeleteFinishedDownloads,
-        preferences.maxKeptDownloadsPerFeed,
-        preferences.autoScanAdsOnForeground
-    ) { wifi, autoDownload, autoDelete, maxKept, autoScan ->
-        DownloadPrefBundle(wifi, autoDownload, autoDelete, maxKept, autoScan)
+        preferences.defaultAutoDownloadCount,
+        preferences.defaultDeletePolicy,
+        preferences.maxKeptDownloadsPerFeed
+    ) { wifi, autoDownload, defaultCount, defaultDelete, maxKept ->
+        DownloadPrefBundle(wifi, autoDownload, defaultCount, defaultDelete, maxKept)
     }
 
     private val playbackPrefsFlow = combine(
@@ -72,10 +75,11 @@ class SettingsViewModel(
     private val modelPrefsFlow = combine(
         preferences.selectedWhisperModel,
         preferences.sponsorBlockCategories,
+        preferences.autoScanAdsOnForeground,
         whisperModelManager.states,
         statusMessage
-    ) { selectedModel, categories, whisperStates, msg ->
-        ModelBundle(selectedModel, categories, whisperStates, msg)
+    ) { selectedModel, categories, autoScan, whisperStates, msg ->
+        ModelBundle(selectedModel, categories, autoScan, whisperStates, msg)
     }
 
     val uiState: StateFlow<SettingsUiState> = combine(
@@ -89,9 +93,11 @@ class SettingsViewModel(
             aiCoreDownloadProgress = progress,
             wifiOnlyDownloads = dl.wifiOnly,
             autoDownloadNewestPodcasts = dl.autoDownloadNewestPodcasts,
-            autoDeleteFinishedDownloads = dl.autoDeleteFinished,
+            defaultAutoDownloadCount = dl.defaultAutoDownloadCount,
+            defaultDeletePolicy = dl.defaultDeletePolicy,
+            autoDeleteFinishedDownloads = dl.defaultDeletePolicy == DownloadDeletePolicy.AFTER_PLAYED,
             maxKeptDownloadsPerFeed = dl.maxKeptDownloads,
-            autoScanAdsOnForeground = dl.autoScanForeground,
+            autoScanAdsOnForeground = mdl.autoScanForeground,
             autoSkipGlobalEnabled = pb.autoSkip,
             skipSilenceEnabled = pb.skipSilence,
             voiceBoostEnabled = pb.voiceBoost,
@@ -139,21 +145,50 @@ class SettingsViewModel(
 
     fun setWifiOnlyDownloads(enabled: Boolean) {
         preferences.setWifiOnlyDownloads(enabled)
-        repository.syncAutoDownloadSchedule()
+        viewModelScope.launch { repository.syncAutoDownloadSchedule() }
     }
 
     fun setAutoDownloadNewestPodcasts(enabled: Boolean) {
         preferences.setAutoDownloadNewestPodcasts(enabled)
-        repository.syncAutoDownloadSchedule()
-        if (enabled) {
+        viewModelScope.launch {
+            repository.syncAutoDownloadSchedule()
+            if (enabled) {
+                repository.enqueueAutoDownloadsForNewestPodcasts()
+            }
+        }
+    }
+
+    fun setDefaultAutoDownloadCount(count: Int) {
+        preferences.setDefaultAutoDownloadCount(count)
+        if (preferences.autoDownloadNewestPodcasts.value) {
             viewModelScope.launch {
                 repository.enqueueAutoDownloadsForNewestPodcasts()
             }
         }
     }
 
+    fun setDefaultDeletePolicy(policy: DownloadDeletePolicy) {
+        preferences.setDefaultDeletePolicy(policy)
+        viewModelScope.launch {
+            repository.syncAutoDownloadSchedule()
+            val deleted = repository.enforceAllDeletionPolicies()
+            if (deleted > 0) {
+                statusMessage.value = "Cleaned up $deleted download${if (deleted == 1) "" else "s"}"
+            }
+        }
+    }
+
     fun setAutoDeleteFinishedDownloads(enabled: Boolean) {
         preferences.setAutoDeleteFinishedDownloads(enabled)
+        viewModelScope.launch {
+            repository.syncAutoDownloadSchedule()
+            if (enabled) {
+                val deleted = repository.enforceAllDeletionPolicies()
+                if (deleted > 0) {
+                    statusMessage.value = "Cleaned up $deleted finished download${if (deleted == 1) "" else "s"}"
+                }
+            }
+        }
     }
 
     fun setMaxKeptDownloadsPerFeed(count: Int) {
@@ -236,9 +271,9 @@ class SettingsViewModel(
     private data class DownloadPrefBundle(
         val wifiOnly: Boolean,
         val autoDownloadNewestPodcasts: Boolean,
-        val autoDeleteFinished: Boolean,
-        val maxKeptDownloads: Int,
-        val autoScanForeground: Boolean
+        val defaultAutoDownloadCount: Int,
+        val defaultDeletePolicy: DownloadDeletePolicy,
+        val maxKeptDownloads: Int
     )
 
     private data class PlaybackPrefBundle(
@@ -252,6 +287,7 @@ class SettingsViewModel(
     private data class ModelBundle(
         val selectedModel: WhisperModelType,
         val categories: Set<String>,
+        val autoScanForeground: Boolean,
         val whisperStates: Map<WhisperModelType, WhisperModelDownloadState>,
         val statusMessage: String?
     )

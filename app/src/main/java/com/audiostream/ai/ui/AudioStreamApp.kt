@@ -180,7 +180,8 @@ fun AudioStreamApp(
                         onRetryTranscription = homeViewModel::retryTranscription,
                         onDownloadItem = homeViewModel::downloadEpisode,
                         onDeleteDownload = homeViewModel::deleteDownload,
-                        onProcessPendingScans = homeViewModel::processPendingAdScans
+                        onProcessPendingScans = homeViewModel::processPendingAdScans,
+                        onUpdateChannelSettings = homeViewModel::updateChannelSettings
                     )
                 }
                 composable(AppDestination.SOURCES.route) {
@@ -205,6 +206,8 @@ fun AudioStreamApp(
                         onDownloadAiCore = settingsViewModel::downloadAiCoreModel,
                         onToggleWifiOnly = settingsViewModel::setWifiOnlyDownloads,
                         onToggleAutoDownloadNewestPodcasts = settingsViewModel::setAutoDownloadNewestPodcasts,
+                        onSelectDefaultAutoDownloadCount = settingsViewModel::setDefaultAutoDownloadCount,
+                        onSelectDefaultDeletePolicy = settingsViewModel::setDefaultDeletePolicy,
                         onToggleAutoDeleteFinished = settingsViewModel::setAutoDeleteFinishedDownloads,
                         onSelectMaxKeptDownloads = settingsViewModel::setMaxKeptDownloadsPerFeed,
                         onToggleAutoScanForeground = settingsViewModel::setAutoScanAdsOnForeground,

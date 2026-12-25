@@ -2,6 +2,7 @@ package com.audiostream.ai.data.local.entity
 
 import androidx.room.Entity
 import androidx.room.PrimaryKey
+import com.audiostream.ai.data.local.DownloadDeletePolicy
 
 @Entity(tableName = "feed_sources")
 data class FeedSourceEntity(
@@ -13,7 +14,10 @@ data class FeedSourceEntity(
     val lastSyncedAt: Long,
     val playbackSpeed: Float? = null,
     val introSkipSec: Int = 0,
-    val outroSkipSec: Int = 0
+    val outroSkipSec: Int = 0,
+    val autoDownloadEnabled: Boolean = false,
+    val autoDownloadCount: Int = 1,
+    val deletePolicy: String = DownloadDeletePolicy.USE_GLOBAL.id
 ) {
     companion object {
         const val TYPE_PODCAST_RSS = "PODCAST_RSS"

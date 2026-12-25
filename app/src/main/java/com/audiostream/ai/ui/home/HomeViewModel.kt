@@ -7,6 +7,7 @@ import com.audiostream.ai.ai.AiCoreStatus
 import com.audiostream.ai.data.AudioStreamRepository
 import com.audiostream.ai.data.local.AppDatabase
 import com.audiostream.ai.data.local.AppPreferences
+import com.audiostream.ai.data.local.DownloadDeletePolicy
 import com.audiostream.ai.data.local.QueueSortOrder
 import com.audiostream.ai.data.local.entity.FeedSourceEntity
 import com.audiostream.ai.data.local.entity.MediaItemEntity
@@ -193,6 +194,33 @@ class HomeViewModel(
     fun deleteDownload(item: MediaItemEntity) {
         viewModelScope.launch {
             repository.deleteDownload(item)
+        }
+    }
+
+    fun updateChannelSettings(
+        sourceId: String,
+        playbackSpeed: Float?,
+        introSkipSec: Int,
+        outroSkipSec: Int,
+        autoDownloadEnabled: Boolean,
+        autoDownloadCount: Int,
+        deletePolicy: DownloadDeletePolicy
+    ) {
+        viewModelScope.launch {
+            repository.updateShowDefaults(
+                sourceId = sourceId,
+                playbackSpeed = playbackSpeed,
+                introSkipSec = introSkipSec,
+                outroSkipSec = outroSkipSec,
+                autoDownloadEnabled = autoDownloadEnabled,
+                autoDownloadCount = autoDownloadCount,
+                deletePolicy = deletePolicy
+            )
+            scanStatusMessage.value = if (autoDownloadEnabled) {
+                "Auto-download enabled ($autoDownloadCount latest, delete: ${deletePolicy.label})"
+            } else {
+                "Updated channel settings"
+            }
         }
     }
 

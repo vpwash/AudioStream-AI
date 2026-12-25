@@ -45,6 +45,13 @@ class AppPreferences(context: Context) {
         MutableStateFlow(prefs.getBoolean(KEY_AUTO_DOWNLOAD_NEWEST_PODCASTS, false))
     val autoDownloadNewestPodcasts: StateFlow<Boolean> = _autoDownloadNewestPodcasts.asStateFlow()
 
+    private val _defaultAutoDownloadCount =
+        MutableStateFlow(prefs.getInt(KEY_DEFAULT_AUTO_DOWNLOAD_COUNT, 1).coerceAtLeast(1))
+    val defaultAutoDownloadCount: StateFlow<Int> = _defaultAutoDownloadCount.asStateFlow()
+
+    private val _defaultDeletePolicy = MutableStateFlow(loadInitialDeletePolicy())
+    val defaultDeletePolicy: StateFlow<DownloadDeletePolicy> = _defaultDeletePolicy.asStateFlow()
+
     private val _autoSkipGlobalEnabled = MutableStateFlow(prefs.getBoolean(KEY_AUTO_SKIP, true))
     val autoSkipGlobalEnabled: StateFlow<Boolean> = _autoSkipGlobalEnabled.asStateFlow()
 
@@ -95,9 +102,43 @@ class AppPreferences(context: Context) {
         _wifiOnlyDownloads.value = enabled
     }
 
+    private fun loadInitialDeletePolicy(): DownloadDeletePolicy {
+        val stored = prefs.getString(KEY_DEFAULT_DELETE_POLICY, null)
+        if (stored != null) {
+            val parsed = DownloadDeletePolicy.fromId(stored)
+            return if (parsed == DownloadDeletePolicy.USE_GLOBAL) DownloadDeletePolicy.NEVER else parsed
+        }
+        return if (prefs.getBoolean(KEY_AUTO_DELETE_FINISHED, false)) {
+            DownloadDeletePolicy.AFTER_PLAYED
+        } else {
+            DownloadDeletePolicy.NEVER
+        }
+    }
+
     fun setAutoDownloadNewestPodcasts(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_AUTO_DOWNLOAD_NEWEST_PODCASTS, enabled).apply()
         _autoDownloadNewestPodcasts.value = enabled
+    }
+
+    fun setDefaultAutoDownloadCount(count: Int) {
+        val sanitized = count.coerceIn(1, 50)
+        prefs.edit().putInt(KEY_DEFAULT_AUTO_DOWNLOAD_COUNT, sanitized).apply()
+        _defaultAutoDownloadCount.value = sanitized
+    }
+
+    fun setDefaultDeletePolicy(policy: DownloadDeletePolicy) {
+        val effective = if (policy == DownloadDeletePolicy.USE_GLOBAL) {
+            DownloadDeletePolicy.NEVER
+        } else {
+            policy
+        }
+        val autoDeleteFinished = effective == DownloadDeletePolicy.AFTER_PLAYED
+        prefs.edit()
+            .putString(KEY_DEFAULT_DELETE_POLICY, effective.id)
+            .putBoolean(KEY_AUTO_DELETE_FINISHED, autoDeleteFinished)
+            .apply()
+        _defaultDeletePolicy.value = effective
+        _autoDeleteFinishedDownloads.value = autoDeleteFinished
     }
 
     fun setAutoSkipGlobalEnabled(enabled: Boolean) {
@@ -123,8 +164,19 @@ class AppPreferences(context: Context) {
     }
 
     fun setAutoDeleteFinishedDownloads(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_AUTO_DELETE_FINISHED, enabled).apply()
+        val policy = if (enabled) {
+            DownloadDeletePolicy.AFTER_PLAYED
+        } else if (_defaultDeletePolicy.value == DownloadDeletePolicy.AFTER_PLAYED) {
+            DownloadDeletePolicy.NEVER
+        } else {
+            _defaultDeletePolicy.value
+        }
+        prefs.edit()
+            .putBoolean(KEY_AUTO_DELETE_FINISHED, enabled)
+            .putString(KEY_DEFAULT_DELETE_POLICY, policy.id)
+            .apply()
         _autoDeleteFinishedDownloads.value = enabled
+        _defaultDeletePolicy.value = policy
     }
 
     fun setMaxKeptDownloadsPerFeed(count: Int) {
@@ -168,6 +220,8 @@ class AppPreferences(context: Context) {
     companion object {
         private const val KEY_WIFI_ONLY = "wifi_only_downloads"
         private const val KEY_AUTO_DOWNLOAD_NEWEST_PODCASTS = "auto_download_newest_podcasts"
+        private const val KEY_DEFAULT_AUTO_DOWNLOAD_COUNT = "default_auto_download_count"
+        private const val KEY_DEFAULT_DELETE_POLICY = "default_delete_policy"
         private const val KEY_AUTO_SKIP = "auto_skip_global"
         private const val KEY_WHISPER_MODEL = "selected_whisper_model"
         private const val KEY_SPONSORBLOCK_CATEGORIES = "sponsorblock_categories"
@@ -184,6 +238,7 @@ class AppPreferences(context: Context) {
         val SEEK_BACK_OPTIONS = listOf(10, 15, 30)
         val SEEK_FORWARD_OPTIONS = listOf(15, 30, 45, 60)
         val MAX_KEPT_OPTIONS = listOf(0, 1, 2, 3, 5)
+        val DOWNLOAD_COUNT_OPTIONS = listOf(1, 2, 3, 5, 10)
 
         val ALL_SPONSORBLOCK_CATEGORIES = listOf(
             "sponsor",

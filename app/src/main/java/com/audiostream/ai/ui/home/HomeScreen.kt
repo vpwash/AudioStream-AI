@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Podcasts
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
@@ -56,8 +57,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.audiostream.ai.data.local.DownloadDeletePolicy
 import com.audiostream.ai.data.local.entity.FeedSourceEntity
 import com.audiostream.ai.data.local.entity.MediaItemEntity
+import com.audiostream.ai.ui.feeds.ShowSettingsDialog
 import com.audiostream.ai.ui.player.formatTime
 import com.audiostream.ai.ui.theme.AiCoreViolet
 import com.audiostream.ai.ui.theme.Indigo400
@@ -88,8 +91,10 @@ fun HomeScreen(
     onDownloadItem: (MediaItemEntity) -> Unit,
     onDeleteDownload: (MediaItemEntity) -> Unit,
     onProcessPendingScans: () -> Unit,
+    onUpdateChannelSettings: (String, Float?, Int, Int, Boolean, Int, DownloadDeletePolicy) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var showChannelSettingsFor by remember { mutableStateOf<FeedSourceEntity?>(null) }
     Column(modifier = modifier.fillMaxSize()) {
         // Header row
         Row(
@@ -284,6 +289,17 @@ fun HomeScreen(
                     modifier = Modifier.weight(1f)
                 )
                 IconButton(
+                    onClick = { showChannelSettingsFor = activeChannel },
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Tune,
+                        contentDescription = "Channel download settings",
+                        tint = if (activeChannel.autoDownloadEnabled) SuccessEmerald else Slate400,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                IconButton(
                     onClick = { onSourceSelected(null) },
                     modifier = Modifier.size(32.dp)
                 ) {
@@ -357,6 +373,17 @@ fun HomeScreen(
                 }
             }
         }
+    }
+
+    showChannelSettingsFor?.let { feed ->
+        ShowSettingsDialog(
+            feed = feed,
+            onDismiss = { showChannelSettingsFor = null },
+            onSave = { speed, introSec, outroSec, autoDl, dlCount, delPolicy ->
+                onUpdateChannelSettings(feed.id, speed, introSec, outroSec, autoDl, dlCount, delPolicy)
+                showChannelSettingsFor = null
+            }
+        )
     }
 }
 
