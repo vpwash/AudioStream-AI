@@ -13,8 +13,8 @@ android {
         applicationId = "com.audiostream.ai"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 1
+        versionName = (project.findProperty("appVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "1.0.0"
 
         ndk {
             abiFilters.add("arm64-v8a")
@@ -23,9 +23,24 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    val releaseStoreFile = System.getenv("SIGNING_STORE_FILE")?.takeIf { it.isNotBlank() }
+    if (releaseStoreFile != null) {
+        signingConfigs {
+            create("release") {
+                storeFile = file(releaseStoreFile)
+                storePassword = System.getenv("SIGNING_STORE_PASSWORD").orEmpty()
+                keyAlias = System.getenv("SIGNING_KEY_ALIAS").orEmpty()
+                keyPassword = System.getenv("SIGNING_KEY_PASSWORD").orEmpty()
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            if (releaseStoreFile != null) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -40,6 +55,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     packaging {
@@ -84,10 +100,8 @@ dependencies {
     implementation("com.google.mlkit:genai-schema:1.0.0")
     ksp("com.google.mlkit:genai-schema-compiler:1.0.0")
 
-    // On-Device Offline Speech-to-Text
-    implementation("com.github.k2-fsa:sherpa-onnx:v2.0.1") {
-        exclude(group = "com.github.k2-fsa.sherpa-onnx", module = "sherpa-onnx-jvm")
-    }
+    // On-Device Offline Speech-to-Text (Android AAR only, without desktop native JARs)
+    implementation("com.github.k2-fsa.sherpa-onnx:sherpa-onnx:v2.0.1")
 
     // Room Database & KSP Compiler
     val roomVersion = "2.8.5"

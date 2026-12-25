@@ -45,7 +45,12 @@ class MainActivity : ComponentActivity() {
                     modelClass.isAssignableFrom(FeedsViewModel::class.java) ->
                         FeedsViewModel(container.repository) as T
                     modelClass.isAssignableFrom(SettingsViewModel::class.java) ->
-                        SettingsViewModel(container.preferences, container.whisperModelManager, container.repository) as T
+                        SettingsViewModel(
+                            container.preferences,
+                            container.whisperModelManager,
+                            container.repository,
+                            container.appUpdateManager
+                        ) as T
                     modelClass.isAssignableFrom(PlayerViewModel::class.java) ->
                         PlayerViewModel(
                             applicationContext,

@@ -10,6 +10,7 @@ import com.audiostream.ai.data.remote.PodcastRssParser
 import com.audiostream.ai.data.remote.PodcastSearchApi
 import com.audiostream.ai.data.remote.SponsorBlockApi
 import com.audiostream.ai.data.remote.YouTubeRepository
+import com.audiostream.ai.data.update.AppUpdateManager
 import com.audiostream.ai.media.PlaybackEventBus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,6 +34,7 @@ class AppContainer(application: Application) {
     val sponsorBlockApi: SponsorBlockApi = SponsorBlockApi(okHttpClient)
     val youTubeRepository: YouTubeRepository = YouTubeRepository()
     val whisperModelManager: WhisperModelManager = WhisperModelManager(application, okHttpClient)
+    val appUpdateManager: AppUpdateManager = AppUpdateManager(application, okHttpClient)
     val playbackEventBus: PlaybackEventBus = PlaybackEventBus()
 
     val repository: AudioStreamRepository = AudioStreamRepository(

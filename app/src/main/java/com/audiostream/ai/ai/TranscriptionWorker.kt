@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
@@ -16,13 +17,15 @@ import androidx.work.workDataOf
 import com.audiostream.ai.AudioStreamApplication
 import com.audiostream.ai.R
 import com.audiostream.ai.data.local.entity.MediaItemEntity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * Stage 1 (Background): Decodes downloaded audio to 16kHz mono float PCM and
- * transcribes it offline using sherpa-onnx Whisper into 4-minute overlapping chunks.
+ * Stage 1 (Background): Decodes downloaded audio to 16kHz mono float PCM in 29-second
+ * streaming windows and transcribes offline using sherpa-onnx Whisper into 4-minute
+ * overlapping chunks.
  */
 class TranscriptionWorker(
     appContext: Context,
@@ -38,12 +41,18 @@ class TranscriptionWorker(
         val item = mediaDao.getById(mediaId) ?: return@withContext Result.failure()
         val localPath = item.localFilePath ?: return@withContext Result.failure()
         val audioFile = File(localPath)
-        if (!audioFile.exists()) return@withContext Result.failure()
+        if (!audioFile.exists() || audioFile.length() <= 0L) {
+            mediaDao.updateTranscriptionStatus(mediaId, MediaItemEntity.TRANSCRIPTION_FAILED)
+            return@withContext Result.failure(
+                workDataOf(KEY_ERROR to "Downloaded audio file is missing or empty")
+            )
+        }
 
         val selectedModel = app.container.preferences.selectedWhisperModel.value
         val modelFiles = app.container.whisperModelManager.getModelFiles(selectedModel)
         if (!modelFiles.allExist()) {
-            // Model not downloaded yet; leave transcription pending so user can download & retry
+            // Model not downloaded yet (or incomplete); leave transcription pending so user can download & retry
+            app.container.whisperModelManager.refreshStates()
             mediaDao.updateTranscriptionStatus(mediaId, MediaItemEntity.TRANSCRIPTION_PENDING)
             return@withContext Result.success()
         }
@@ -51,22 +60,31 @@ class TranscriptionWorker(
         ensureNotificationChannel()
         val notificationId = (mediaId.hashCode() and 0x7fffffff) xor 0x3A3A
         mediaDao.updateTranscriptionStatus(mediaId, MediaItemEntity.TRANSCRIPTION_TRANSCRIBING)
-        setForeground(createForegroundInfo(notificationId, item.title, 0))
+        var foregroundActive = runCatching {
+            setForeground(createForegroundInfo(notificationId, item.title, 0))
+            true
+        }.onFailure { error ->
+            Log.w(TAG, "Unable to start foreground service for transcription of $mediaId", error)
+        }.getOrDefault(false)
 
         try {
             val decoder = AudioPcmDecoder()
-            val pcmSamples = decoder.decodeTo16kMonoFloat(audioFile)
-
-            SherpaWhisperTranscriber(modelFiles = modelFiles, numThreads = 4).use { transcriber ->
+            SherpaWhisperTranscriber(modelFiles = modelFiles).use { transcriber ->
                 var lastPct = 0
-                val chunks = transcriber.transcribeToChunks(
+                val chunks = transcriber.transcribeFileStreaming(
                     mediaItemId = mediaId,
-                    samples16kMono = pcmSamples,
+                    audioFile = audioFile,
+                    decoder = decoder,
                     onProgress = { fraction ->
                         val pct = (fraction * 100f).toInt().coerceIn(0, 100)
-                        if (pct - lastPct >= 10 || pct == 100) {
+                        if (pct - lastPct >= 5 || pct == 100) {
                             lastPct = pct
                             setProgressAsync(workDataOf("progress" to pct))
+                            if (foregroundActive) {
+                                runCatching {
+                                    setForeground(createForegroundInfo(notificationId, item.title, pct))
+                                }.onFailure { foregroundActive = false }
+                            }
                         }
                     }
                 )
@@ -76,9 +94,14 @@ class TranscriptionWorker(
             mediaDao.updateTranscriptionStatus(mediaId, MediaItemEntity.TRANSCRIPTION_TRANSCRIBED)
             mediaDao.updateAdScanStatus(mediaId, MediaItemEntity.AD_SCAN_PENDING)
             Result.success()
-        } catch (_: Throwable) {
+        } catch (ce: CancellationException) {
+            mediaDao.updateTranscriptionStatus(mediaId, MediaItemEntity.TRANSCRIPTION_PENDING)
+            throw ce
+        } catch (t: Throwable) {
+            val reason = "${t.javaClass.simpleName}: ${t.message ?: "unknown error"}"
+            Log.e(TAG, "Transcription failed for mediaId=$mediaId (${audioFile.name}): $reason", t)
             mediaDao.updateTranscriptionStatus(mediaId, MediaItemEntity.TRANSCRIPTION_FAILED)
-            Result.failure()
+            Result.failure(workDataOf(KEY_ERROR to reason.take(240)))
         }
     }
 
@@ -114,7 +137,9 @@ class TranscriptionWorker(
     }
 
     companion object {
+        private const val TAG = "TranscriptionWorker"
         const val KEY_MEDIA_ID = "media_id"
+        const val KEY_ERROR = "error"
         private const val CHANNEL_ID = "whisper_transcription"
 
         fun enqueue(context: Context, mediaId: String) {

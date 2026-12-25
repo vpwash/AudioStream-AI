@@ -7,8 +7,11 @@ import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OfflineWhisperModelConfig
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.Closeable
+import java.io.File
 import java.util.Locale
 import kotlin.math.min
 
@@ -20,26 +23,26 @@ data class TranscriptLine(
 
 class SherpaWhisperTranscriber(
     private val modelFiles: WhisperModelFiles,
-    private val numThreads: Int = 4
+    private val numThreads: Int = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
 ) : Closeable {
 
     private val recognizer: OfflineRecognizer
 
     init {
-        require(modelFiles.allExist()) { "Whisper model files are missing" }
+        require(modelFiles.allExist()) { "Whisper model files are missing or incomplete" }
 
         val whisperConfig = OfflineWhisperModelConfig(
             encoder = modelFiles.encoder.absolutePath,
             decoder = modelFiles.decoder.absolutePath,
             language = "en",
             task = "transcribe",
-            tailPaddings = -1
+            tailPaddings = 50
         )
 
         val modelConfig = OfflineModelConfig(
             whisper = whisperConfig,
             tokens = modelFiles.tokens.absolutePath,
-            numThreads = numThreads,
+            numThreads = numThreads.coerceIn(1, 4),
             provider = "cpu",
             modelType = "whisper"
         )
@@ -55,6 +58,47 @@ class SherpaWhisperTranscriber(
         recognizer = OfflineRecognizer(config = recognizerConfig)
     }
 
+    /**
+     * Decodes and transcribes [audioFile] one 29-second window at a time so peak
+     * memory stays flat regardless of episode length.
+     */
+    suspend fun transcribeFileStreaming(
+        mediaItemId: String,
+        audioFile: File,
+        decoder: AudioPcmDecoder = AudioPcmDecoder(),
+        onProgress: (suspend (Float) -> Unit)? = null
+    ): List<TranscriptChunkEntity> {
+        val lines = mutableListOf<TranscriptLine>()
+        val windowSamples = WINDOW_DURATION_SEC * SAMPLE_RATE
+
+        decoder.decodeTo16kMonoFloatWindows(
+            audioFile = audioFile,
+            windowSamples = windowSamples
+        ) { startMs, endMs, window, progress ->
+            val text = transcribeWindow(window)
+            if (text.isNotBlank()) {
+                lines.add(TranscriptLine(startMs = startMs, endMs = endMs, text = text))
+            }
+            onProgress?.invoke(progress)
+        }
+
+        return groupIntoOverlappingChunks(mediaItemId, lines)
+    }
+
+    suspend fun transcribeWindow(samples16kMono: FloatArray): String = withContext(Dispatchers.Default) {
+        currentCoroutineContext().ensureActive()
+        if (samples16kMono.isEmpty()) return@withContext ""
+
+        val stream = recognizer.createStream()
+        try {
+            stream.acceptWaveform(samples16kMono, sampleRate = SAMPLE_RATE)
+            recognizer.decode(stream)
+            recognizer.getResult(stream).text.trim()
+        } finally {
+            stream.release()
+        }
+    }
+
     suspend fun transcribeToChunks(
         mediaItemId: String,
         samples16kMono: FloatArray,
@@ -67,20 +111,13 @@ class SherpaWhisperTranscriber(
 
         var offset = 0
         while (offset < samples16kMono.size) {
+            currentCoroutineContext().ensureActive()
             val end = min(offset + windowSamples, samples16kMono.size)
             val slice = samples16kMono.copyOfRange(offset, end)
             val startMs = (offset.toLong() * 1000L) / SAMPLE_RATE
             val endMs = (end.toLong() * 1000L) / SAMPLE_RATE
 
-            val stream = recognizer.createStream()
-            val text = try {
-                stream.acceptWaveform(slice, sampleRate = SAMPLE_RATE)
-                recognizer.decode(stream)
-                recognizer.getResult(stream).text.trim()
-            } finally {
-                stream.release()
-            }
-
+            val text = transcribeWindow(slice)
             if (text.isNotBlank()) {
                 lines.add(TranscriptLine(startMs = startMs, endMs = endMs, text = text))
             }
@@ -98,7 +135,7 @@ class SherpaWhisperTranscriber(
 
     companion object {
         const val SAMPLE_RATE = 16_000
-        const val WINDOW_DURATION_SEC = 30
+        const val WINDOW_DURATION_SEC = 29
         const val CHUNK_DURATION_MS = 240_000L // 4 minutes
         const val CHUNK_OVERLAP_MS = 30_000L   // 30-second sliding overlap
         const val CHUNK_STRIDE_MS = CHUNK_DURATION_MS - CHUNK_OVERLAP_MS

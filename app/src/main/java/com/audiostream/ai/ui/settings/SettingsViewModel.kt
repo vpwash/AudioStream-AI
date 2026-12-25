@@ -10,6 +10,9 @@ import com.audiostream.ai.data.AudioStreamRepository
 import com.audiostream.ai.data.local.AppPreferences
 import com.audiostream.ai.data.local.DownloadDeletePolicy
 import com.audiostream.ai.data.local.WhisperModelType
+import com.audiostream.ai.data.remote.GitHubReleaseInfo
+import com.audiostream.ai.data.update.AppUpdateManager
+import com.audiostream.ai.data.update.AppUpdateState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -35,13 +38,16 @@ data class SettingsUiState(
     val selectedWhisperModel: WhisperModelType = WhisperModelType.TINY_EN,
     val whisperStates: Map<WhisperModelType, WhisperModelDownloadState> = emptyMap(),
     val sponsorBlockCategories: Set<String> = AppPreferences.DEFAULT_CATEGORIES,
+    val appVersionName: String = "",
+    val updateState: AppUpdateState = AppUpdateState.Idle,
     val statusMessage: String? = null
 )
 
 class SettingsViewModel(
     private val preferences: AppPreferences,
     private val whisperModelManager: WhisperModelManager,
-    private val repository: AudioStreamRepository
+    private val repository: AudioStreamRepository,
+    private val appUpdateManager: AppUpdateManager
 ) : ViewModel() {
 
     private val aiCoreClassifier: AiCoreAdClassifier? = runCatching {
@@ -86,8 +92,9 @@ class SettingsViewModel(
         combine(aiCoreStatus, aiCoreDownloadProgress) { status, progress -> status to progress },
         downloadPrefsFlow,
         playbackPrefsFlow,
-        modelPrefsFlow
-    ) { (status, progress), dl, pb, mdl ->
+        modelPrefsFlow,
+        appUpdateManager.state
+    ) { (status, progress), dl, pb, mdl, updateState ->
         SettingsUiState(
             aiCoreStatus = status,
             aiCoreDownloadProgress = progress,
@@ -106,12 +113,14 @@ class SettingsViewModel(
             selectedWhisperModel = mdl.selectedModel,
             whisperStates = mdl.whisperStates,
             sponsorBlockCategories = mdl.categories,
+            appVersionName = appUpdateManager.currentVersionName,
+            updateState = updateState,
             statusMessage = mdl.statusMessage
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = SettingsUiState()
+        initialValue = SettingsUiState(appVersionName = appUpdateManager.currentVersionName)
     )
 
     init {
@@ -261,6 +270,22 @@ class SettingsViewModel(
 
     fun toggleSponsorBlockCategory(category: String, enabled: Boolean) {
         preferences.toggleSponsorBlockCategory(category, enabled)
+    }
+
+    fun checkForUpdates() {
+        viewModelScope.launch {
+            appUpdateManager.checkForUpdates()
+        }
+    }
+
+    fun downloadUpdate(release: GitHubReleaseInfo) {
+        viewModelScope.launch {
+            appUpdateManager.downloadUpdate(release)
+        }
+    }
+
+    fun installDownloadedUpdate() {
+        appUpdateManager.installDownloadedUpdate()
     }
 
     override fun onCleared() {

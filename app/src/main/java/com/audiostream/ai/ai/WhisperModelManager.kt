@@ -18,7 +18,15 @@ data class WhisperModelFiles(
     val decoder: File,
     val tokens: File
 ) {
-    fun allExist(): Boolean = encoder.exists() && decoder.exists() && tokens.exists()
+    fun allExist(): Boolean =
+        encoder.exists() && encoder.length() >= MIN_ONNX_BYTES &&
+            decoder.exists() && decoder.length() >= MIN_ONNX_BYTES &&
+            tokens.exists() && tokens.length() >= MIN_TOKENS_BYTES
+
+    companion object {
+        private const val MIN_ONNX_BYTES = 1_000_000L
+        private const val MIN_TOKENS_BYTES = 10_000L
+    }
 }
 
 data class WhisperModelDownloadState(
@@ -124,12 +132,22 @@ class WhisperModelManager(
                                 output.flush()
                             }
                         }
+                        if (contentLength > 0L && copied != contentLength) {
+                            tmpFile.delete()
+                            throw IllegalStateException(
+                                "Incomplete download for ${destFile.name}: got $copied of $contentLength bytes"
+                            )
+                        }
                     }
                     if (destFile.exists()) destFile.delete()
                     if (!tmpFile.renameTo(destFile)) {
                         tmpFile.copyTo(destFile, overwrite = true)
                         tmpFile.delete()
                     }
+                }
+
+                if (!targetFiles.allExist()) {
+                    throw IllegalStateException("Downloaded Whisper model files are incomplete or invalid")
                 }
 
                 val totalSize = targetFiles.encoder.length() +

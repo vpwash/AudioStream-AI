@@ -21,7 +21,9 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -35,12 +37,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.audiostream.ai.ai.AiCoreStatus
 import com.audiostream.ai.ai.WhisperModelDownloadState
 import com.audiostream.ai.data.local.AppPreferences
 import com.audiostream.ai.data.local.DownloadDeletePolicy
 import com.audiostream.ai.data.local.WhisperModelType
+import com.audiostream.ai.data.remote.GitHubReleaseInfo
+import com.audiostream.ai.data.update.AppUpdateState
 import com.audiostream.ai.ui.theme.AiCoreViolet
 import com.audiostream.ai.ui.theme.ErrorRose
 import com.audiostream.ai.ui.theme.Indigo400
@@ -50,6 +55,7 @@ import com.audiostream.ai.ui.theme.Slate800
 import com.audiostream.ai.ui.theme.Slate900
 import com.audiostream.ai.ui.theme.SponsorAmber
 import com.audiostream.ai.ui.theme.SuccessEmerald
+import java.util.Locale
 
 @Composable
 fun SettingsScreen(
@@ -73,6 +79,9 @@ fun SettingsScreen(
     onDeleteWhisperModel: (WhisperModelType) -> Unit,
     onTranscribePending: () -> Unit,
     onToggleSponsorCategory: (String, Boolean) -> Unit,
+    onCheckForUpdates: () -> Unit,
+    onDownloadUpdate: (GitHubReleaseInfo) -> Unit,
+    onInstallUpdate: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     LazyColumn(
@@ -94,6 +103,17 @@ fun SettingsScreen(
                     color = Indigo400
                 )
             }
+        }
+
+        // In-app GitHub Releases updater card
+        item {
+            AppUpdateCard(
+                currentVersionName = state.appVersionName,
+                updateState = state.updateState,
+                onCheckForUpdates = onCheckForUpdates,
+                onDownloadUpdate = onDownloadUpdate,
+                onInstallUpdate = onInstallUpdate
+            )
         }
 
         // AICore Gemini Nano status card
@@ -436,4 +456,170 @@ private fun ToggleRow(
         Spacer(modifier = Modifier.width(8.dp))
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
+}
+
+@Composable
+private fun AppUpdateCard(
+    currentVersionName: String,
+    updateState: AppUpdateState,
+    onCheckForUpdates: () -> Unit,
+    onDownloadUpdate: (GitHubReleaseInfo) -> Unit,
+    onInstallUpdate: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(Slate900)
+            .padding(16.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.SystemUpdate, contentDescription = null, tint = Indigo400)
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text("App Updates", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = "Current version: v${currentVersionName.ifBlank { "1.0.0" }} • GitHub Releases",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Slate400
+                )
+            }
+            if (updateState !is AppUpdateState.Checking && updateState !is AppUpdateState.Downloading) {
+                IconButton(onClick = onCheckForUpdates, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = "Check for updates", tint = Slate50)
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        when (updateState) {
+            AppUpdateState.Idle -> {
+                OutlinedButton(
+                    onClick = onCheckForUpdates,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Check GitHub for New Build")
+                }
+            }
+
+            AppUpdateState.Checking -> {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = Indigo400
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = "Checking GitHub Releases...",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Slate400
+                    )
+                }
+            }
+
+            is AppUpdateState.UpToDate -> {
+                Text(
+                    text = "You're on the latest build (v${updateState.currentVersion}).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SuccessEmerald
+                )
+            }
+
+            is AppUpdateState.UpdateAvailable -> {
+                val release = updateState.release
+                val sizeLabel = formatApkSize(release.apkSizeBytes)
+                Text(
+                    text = "New build available: ${release.releaseName}${if (sizeLabel != null) " ($sizeLabel)" else ""}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = SuccessEmerald
+                )
+                if (release.releaseNotes.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = release.releaseNotes,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Slate400,
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Button(
+                    onClick = { onDownloadUpdate(release) },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Download & Install ${release.tagName}")
+                }
+            }
+
+            is AppUpdateState.Downloading -> {
+                val pct = (updateState.progress * 100f).toInt().coerceIn(0, 100)
+                Text(
+                    text = "Downloading ${updateState.release.apkName} ($pct%)...",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Indigo400
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                LinearProgressIndicator(
+                    progress = { updateState.progress },
+                    modifier = Modifier.fillMaxWidth(),
+                    color = Indigo400,
+                    trackColor = Slate800
+                )
+            }
+
+            is AppUpdateState.ReadyToInstall -> {
+                Text(
+                    text = "Update ${updateState.release.tagName} downloaded and ready to install.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SuccessEmerald
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Button(
+                    onClick = onInstallUpdate,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Install Update")
+                }
+            }
+
+            is AppUpdateState.NeedsInstallPermission -> {
+                Text(
+                    text = "Allow 'Install unknown apps' for AudioStream AI in Android Settings, then tap Install Update.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SponsorAmber
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Button(
+                    onClick = onInstallUpdate,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Install Update")
+                }
+            }
+
+            is AppUpdateState.Error -> {
+                Text(
+                    text = updateState.message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ErrorRose
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onCheckForUpdates,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Retry Update Check")
+                }
+            }
+        }
+    }
+}
+
+private fun formatApkSize(bytes: Long): String? {
+    if (bytes <= 0L) return null
+    val mb = bytes.toDouble() / (1024.0 * 1024.0)
+    return String.format(Locale.US, "%.1f MB", mb)
 }

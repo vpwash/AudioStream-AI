@@ -220,7 +220,10 @@ fun AudioStreamApp(
                         onDownloadWhisperModel = settingsViewModel::downloadWhisperModel,
                         onDeleteWhisperModel = settingsViewModel::deleteWhisperModel,
                         onTranscribePending = settingsViewModel::transcribePendingDownloads,
-                        onToggleSponsorCategory = settingsViewModel::toggleSponsorBlockCategory
+                        onToggleSponsorCategory = settingsViewModel::toggleSponsorBlockCategory,
+                        onCheckForUpdates = settingsViewModel::checkForUpdates,
+                        onDownloadUpdate = settingsViewModel::downloadUpdate,
+                        onInstallUpdate = settingsViewModel::installDownloadedUpdate
                     )
                 }
             }
