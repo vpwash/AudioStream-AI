@@ -47,14 +47,19 @@ jobs:
 
       - name: Decode release keystore (if configured)
         id: signing
-        if: ${{ secrets.SIGNING_KEYSTORE_BASE64 != '' }}
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
         shell: bash
         run: |
-          echo "${{ secrets.SIGNING_KEYSTORE_BASE64 }}" | base64 --decode > "${RUNNER_TEMP}/release.keystore"
-          echo "store_file=${RUNNER_TEMP}/release.keystore" >> "$GITHUB_OUTPUT"
+          if [ -n "$SIGNING_KEYSTORE_BASE64" ]; then
+            echo "$SIGNING_KEYSTORE_BASE64" | base64 --decode > "${RUNNER_TEMP}/release.keystore"
+            echo "store_file=${RUNNER_TEMP}/release.keystore" >> "$GITHUB_OUTPUT"
+          else
+            echo "store_file=" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Build signed release APK
-        if: ${{ steps.signing.outputs.store_file != '' }}
+        if: steps.signing.outputs.store_file != ''
         env:
           SIGNING_STORE_FILE: ${{ steps.signing.outputs.store_file }}
           SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
@@ -68,7 +73,7 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk "AudioStreamAI-${{ steps.version.outputs.tag }}-arm64.apk"
 
       - name: Build debug APK (fallback when release signing secrets are not set)
-        if: ${{ steps.signing.outputs.store_file == '' }}
+        if: steps.signing.outputs.store_file == ''
         run: |
           chmod +x gradlew
           ./gradlew :app:assembleDebug \
