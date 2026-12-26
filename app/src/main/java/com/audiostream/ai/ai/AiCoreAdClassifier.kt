@@ -1,5 +1,6 @@
 package com.audiostream.ai.ai
 
+import android.util.Log
 import com.audiostream.ai.data.local.entity.SkipSegmentEntity
 import com.audiostream.ai.data.local.entity.TranscriptChunkEntity
 import com.google.mlkit.genai.common.DownloadStatus
@@ -12,6 +13,7 @@ import com.google.mlkit.genai.prompt.TextPart
 import com.google.mlkit.genai.prompt.generateTypedContentRequest
 import com.google.mlkit.genai.schema.annotations.Generable
 import com.google.mlkit.genai.schema.annotations.Guide
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -91,8 +93,68 @@ data class RawChunkAdDetection(
     val chunkEndMs: Long,
     val startSec: Int,
     val endSec: Int,
-    val brandOrReason: String
+    val brandOrReason: String,
+    val chunkTextWithTimestamps: String? = null
 )
+
+internal data class ParsedChunkLine(
+    val startSec: Int,
+    val endSec: Int,
+    val text: String
+)
+
+/**
+ * Parses both `[Xs-Ys] text` and legacy `[MM:SS] text` chunk lines and normalizes
+ * them into explicit integer-second ranges so small on-device models never have to
+ * convert MM:SS to seconds.
+ */
+object TranscriptTimestampParser {
+    private val SECONDS_RANGE_REGEX = Regex("""^\s*\[(\d+)s-(\d+)s]\s*(.*)$""")
+    private val LEGACY_MM_SS_REGEX = Regex("""^\s*\[(\d{1,2}):(\d{2})]\s*(.*)$""")
+
+    internal fun parseLines(rawText: String, chunkDurationSec: Int): List<ParsedChunkLine> {
+        if (rawText.isBlank()) return emptyList()
+        val rawLines = rawText.lines().map { it.trim() }.filter { it.isNotBlank() }
+        if (rawLines.isEmpty()) return emptyList()
+
+        val parsed = mutableListOf<Triple<Int, Int?, String>>()
+        for (line in rawLines) {
+            val secMatch = SECONDS_RANGE_REGEX.matchEntire(line)
+            if (secMatch != null) {
+                val start = secMatch.groupValues[1].toIntOrNull() ?: continue
+                val end = secMatch.groupValues[2].toIntOrNull() ?: continue
+                parsed.add(Triple(start, end.coerceAtLeast(start), secMatch.groupValues[3].trim()))
+                continue
+            }
+            val mmssMatch = LEGACY_MM_SS_REGEX.matchEntire(line)
+            if (mmssMatch != null) {
+                val mins = mmssMatch.groupValues[1].toIntOrNull() ?: continue
+                val secs = mmssMatch.groupValues[2].toIntOrNull() ?: continue
+                val start = mins * 60 + secs
+                parsed.add(Triple(start, null, mmssMatch.groupValues[3].trim()))
+            }
+        }
+        if (parsed.isEmpty()) return emptyList()
+
+        val safeDuration = chunkDurationSec.coerceAtLeast(1)
+        return parsed.mapIndexed { idx, (start, explicitEnd, text) ->
+            val clampedStart = start.coerceIn(0, safeDuration)
+            val inferredEnd = explicitEnd
+                ?: parsed.getOrNull(idx + 1)?.first
+                ?: safeDuration
+            val clampedEnd = inferredEnd.coerceIn(clampedStart, safeDuration)
+            ParsedChunkLine(startSec = clampedStart, endSec = clampedEnd, text = text)
+        }
+    }
+
+    fun normalizeToSecondRanges(rawText: String, chunkDurationSec: Int): String {
+        val lines = parseLines(rawText, chunkDurationSec)
+        if (lines.isEmpty()) return rawText
+        return lines.joinToString(separator = "\n") { line ->
+            String.format(Locale.US, "[%ds-%ds] %s", line.startSec, line.endSec, line.text)
+        }
+    }
+}
 
 /**
  * Pure, unit-testable post-processing for Gemini Nano ad detections across overlapping chunks.
@@ -101,17 +163,52 @@ object AdSegmentPostProcessor {
     const val MERGE_GAP_THRESHOLD_MS = 5_000L
     const val MIN_DURATION_MS = 10_000L
 
+    private val GENERIC_LABELS = setOf(
+        "ad", "ads", "advertisement", "sponsor", "sponsored", "sponsor_read",
+        "host_ad_read", "host read", "promo", "promotion", "commercial", "product", "pitch"
+    )
+
+    private val COMMERCIAL_CUE_REGEX = Regex(
+        pattern = """\b(sponsored by|brought to you|promo code|use code|coupon code|discount|percent off|% off|free trial|free shipping|money[- ]back|sign up|head to|go to|visit|check out|link in the|show notes|episode description|special offer|limited[- ]time|terms apply|support the show|our sponsor|today'?s sponsor|today'?s episode is|this episode is|partnered with|download the app|get started|try it free|first month|dot com)\b|\.[a-z]{2,3}/""",
+        option = RegexOption.IGNORE_CASE
+    )
+
     fun process(
         mediaItemId: String,
         rawDetections: List<RawChunkAdDetection>
     ): List<SkipSegmentEntity> {
         if (rawDetections.isEmpty()) return emptyList()
 
-        // 1. Convert chunk-relative offsets to absolute track-level timestamps
+        // 1. Validate, ground against chunk transcript (when available), and convert to absolute timestamps
         val absolute = rawDetections.mapNotNull { raw ->
-            if (raw.endSec <= raw.startSec) return@mapNotNull null
+            if (raw.startSec < 0 || raw.endSec <= raw.startSec) return@mapNotNull null
+
+            val chunkDurationSec = if (raw.chunkEndMs > raw.chunkStartMs) {
+                ((raw.chunkEndMs - raw.chunkStartMs) / 1000L).toInt()
+            } else {
+                Int.MAX_VALUE
+            }
+            if (raw.startSec >= chunkDurationSec) return@mapNotNull null
+
+            val clampedEndSec = raw.endSec.coerceAtMost(chunkDurationSec)
+            if (clampedEndSec <= raw.startSec) return@mapNotNull null
+
+            if (!raw.chunkTextWithTimestamps.isNullOrBlank()) {
+                val lines = TranscriptTimestampParser.parseLines(
+                    rawText = raw.chunkTextWithTimestamps,
+                    chunkDurationSec = chunkDurationSec
+                )
+                if (lines.isNotEmpty()) {
+                    val overlappingText = lines
+                        .filter { line -> line.endSec > raw.startSec && line.startSec < clampedEndSec }
+                        .joinToString(separator = " ") { it.text }
+                    if (overlappingText.isBlank()) return@mapNotNull null
+                    if (!hasAdGrounding(overlappingText, raw.brandOrReason)) return@mapNotNull null
+                }
+            }
+
             val absStart = (raw.chunkStartMs + raw.startSec * 1000L).coerceAtLeast(0L)
-            val absEnd = (raw.chunkStartMs + raw.endSec * 1000L)
+            val absEnd = (raw.chunkStartMs + clampedEndSec * 1000L)
                 .coerceAtMost(raw.chunkEndMs.takeIf { it > 0L } ?: Long.MAX_VALUE)
             if (absEnd <= absStart) return@mapNotNull null
             SkipSegmentEntity(
@@ -146,6 +243,19 @@ object AdSegmentPostProcessor {
 
         // 4. Filter out spurious detections with duration < 10,000ms
         return merged.filter { (it.endMs - it.startMs) >= MIN_DURATION_MS }
+    }
+
+    internal fun hasAdGrounding(spanText: String, brandOrReason: String): Boolean {
+        if (COMMERCIAL_CUE_REGEX.containsMatchIn(spanText)) return true
+
+        val normalizedBrand = brandOrReason.trim().lowercase(Locale.US)
+        if (normalizedBrand.isBlank() || normalizedBrand in GENERIC_LABELS) return false
+
+        val normalizedText = spanText.lowercase(Locale.US)
+        val brandTokens = normalizedBrand
+            .split(Regex("""[^a-z0-9]+"""))
+            .filter { it.length >= 3 && it !in GENERIC_LABELS }
+        return brandTokens.any { token -> normalizedText.contains(token) }
     }
 }
 
@@ -223,22 +333,34 @@ class AiCoreAdClassifier : Closeable {
 
         val rawDetections = mutableListOf<RawChunkAdDetection>()
         chunks.forEachIndexed { index, chunk ->
-            val prompt = buildPrompt(chunk.textWithTimestamps)
-            val baseRequest = GenerateContentRequest.Builder(TextPart(prompt)).build()
-            val typedRequest = generateTypedContentRequest(baseRequest, DetectedAdList::class)
-            val response = model.generateContent(typedRequest)
-            val detectedList = response.candidates.firstOrNull()?.response
+            val chunkDurationSec = ((chunk.endMs - chunk.startMs) / 1000L).toInt().coerceAtLeast(1)
+            val normalizedText = TranscriptTimestampParser.normalizeToSecondRanges(
+                rawText = chunk.textWithTimestamps,
+                chunkDurationSec = chunkDurationSec
+            )
+            try {
+                val prompt = buildPrompt(normalizedText)
+                val baseRequest = GenerateContentRequest.Builder(TextPart(prompt)).build()
+                val typedRequest = generateTypedContentRequest(baseRequest, DetectedAdList::class)
+                val response = model.generateContent(typedRequest)
+                val detectedList = response.candidates.firstOrNull()?.response
 
-            detectedList?.ads?.forEach { ad ->
-                rawDetections.add(
-                    RawChunkAdDetection(
-                        chunkStartMs = chunk.startMs,
-                        chunkEndMs = chunk.endMs,
-                        startSec = ad.startSec,
-                        endSec = ad.endSec,
-                        brandOrReason = ad.brandOrReason
+                detectedList?.ads?.forEach { ad ->
+                    rawDetections.add(
+                        RawChunkAdDetection(
+                            chunkStartMs = chunk.startMs,
+                            chunkEndMs = chunk.endMs,
+                            startSec = ad.startSec,
+                            endSec = ad.endSec,
+                            brandOrReason = ad.brandOrReason,
+                            chunkTextWithTimestamps = normalizedText
+                        )
                     )
-                )
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                Log.w(TAG, "Skipping chunk ${chunk.chunkIndex} for $mediaItemId due to error: ${t.message}")
             }
             onChunkProgress?.invoke(index + 1, chunks.size)
         }
@@ -281,14 +403,27 @@ class AiCoreAdClassifier : Closeable {
     }
 
     companion object {
+        private const val TAG = "AiCoreAdClassifier"
+
         fun buildPrompt(chunkTextWithTimestamps: String): String {
             return """
-                You are an expert audio editor analyzing an accurate transcript of a podcast episode chunk.
-                Identify ONLY segments that represent:
-                1. Paid sponsor reads / endorsements.
-                2. Dynamic or pre-recorded advertisements.
-                3. Promo codes, affiliate links, or direct product pitches.
-                Do NOT flag normal conversation, show intros, content warnings, or discussions of topics related to the episode theme.
+                You are an audio editor detecting paid advertisements in a podcast transcript chunk.
+                Most chunks contain NO advertisements. If there are no paid ads or sponsor reads, return an empty ads list [].
+
+                Flag ONLY unmistakable paid ads:
+                1. Host-read sponsor pitches ("brought to you by", "sponsored by", "use promo code", affiliate URLs like ".com/show").
+                2. Pre-recorded commercial breaks selling a product or service.
+
+                NEVER flag:
+                - Normal podcast discussion, news, storytelling, interviews, or banter.
+                - Casual mentions of brands, products, books, or movies that are not paid ads.
+                - Show intros, episode previews, or content warnings.
+
+                Timestamp rules:
+                - Each line begins with [Xs-Ys] in integer seconds from the start of this chunk.
+                - Set startSec to the EXACT integer X of the first ad line.
+                - Set endSec to the EXACT integer Y of the last ad line.
+                - Set brandOrReason to the sponsor's name from the transcript.
 
                 Transcript Chunk:
                 ""${'"'}

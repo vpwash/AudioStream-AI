@@ -88,6 +88,7 @@ fun HomeScreen(
     onMarkPlayed: (MediaItemEntity, Boolean) -> Unit,
     onRemoveItem: (MediaItemEntity) -> Unit,
     onRetryTranscription: (MediaItemEntity) -> Unit,
+    onRescanAds: (MediaItemEntity) -> Unit,
     onDownloadItem: (MediaItemEntity) -> Unit,
     onDeleteDownload: (MediaItemEntity) -> Unit,
     onProcessPendingScans: () -> Unit,
@@ -366,6 +367,7 @@ fun HomeScreen(
                         onMoveDown = { onMoveItem(item, false) },
                         onTogglePlayed = { onMarkPlayed(item, !item.isPlayed) },
                         onRetryTranscription = { onRetryTranscription(item) },
+                        onRescanAds = { onRescanAds(item) },
                         onRemove = { onRemoveItem(item) },
                         onDownload = { onDownloadItem(item) },
                         onDeleteDownload = { onDeleteDownload(item) }
@@ -399,6 +401,7 @@ private fun EpisodeCard(
     onMoveDown: () -> Unit,
     onTogglePlayed: () -> Unit,
     onRetryTranscription: () -> Unit,
+    onRescanAds: () -> Unit,
     onRemove: () -> Unit,
     onDownload: () -> Unit,
     onDeleteDownload: () -> Unit
@@ -608,6 +611,15 @@ private fun EpisodeCard(
                             onTogglePlayed()
                         }
                     )
+                    if (item.transcriptionStatus == MediaItemEntity.TRANSCRIPTION_TRANSCRIBED) {
+                        DropdownMenuItem(
+                            text = { Text("Re-Scan Ads (AI)") },
+                            onClick = {
+                                showMenu = false
+                                onRescanAds()
+                            }
+                        )
+                    }
                     if (item.downloadStatus == MediaItemEntity.DOWNLOAD_DOWNLOADED) {
                         DropdownMenuItem(
                             text = {

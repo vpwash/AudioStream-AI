@@ -135,9 +135,9 @@ class SherpaWhisperTranscriber(
 
     companion object {
         const val SAMPLE_RATE = 16_000
-        const val WINDOW_DURATION_SEC = 29
-        const val CHUNK_DURATION_MS = 240_000L // 4 minutes
-        const val CHUNK_OVERLAP_MS = 30_000L   // 30-second sliding overlap
+        const val WINDOW_DURATION_SEC = 15
+        const val CHUNK_DURATION_MS = 120_000L // 2 minutes (optimal for Gemini Nano context)
+        const val CHUNK_OVERLAP_MS = 20_000L   // 20-second sliding overlap
         const val CHUNK_STRIDE_MS = CHUNK_DURATION_MS - CHUNK_OVERLAP_MS
 
         fun groupIntoOverlappingChunks(
@@ -152,15 +152,19 @@ class SherpaWhisperTranscriber(
             var chunkIndex = 0
             while (chunkStartMs < totalDurationMs) {
                 val chunkEndMs = min(chunkStartMs + CHUNK_DURATION_MS, totalDurationMs)
+                val chunkDurationSec = ((chunkEndMs - chunkStartMs) / 1000L).toInt().coerceAtLeast(1)
                 val chunkLines = lines.filter { line ->
                     line.endMs > chunkStartMs && line.startMs < chunkEndMs
                 }
                 if (chunkLines.isNotEmpty()) {
                     val formatted = chunkLines.joinToString(separator = "\n") { line ->
-                        val relSec = ((line.startMs - chunkStartMs).coerceAtLeast(0L) / 1000L).toInt()
-                        val mins = relSec / 60
-                        val secs = relSec % 60
-                        String.format(Locale.US, "[%02d:%02d] %s", mins, secs, line.text)
+                        val relStartSec = ((line.startMs - chunkStartMs).coerceAtLeast(0L) / 1000L)
+                            .toInt()
+                            .coerceIn(0, chunkDurationSec)
+                        val relEndSec = ((line.endMs - chunkStartMs).coerceAtLeast(0L) / 1000L)
+                            .toInt()
+                            .coerceIn(relStartSec, chunkDurationSec)
+                        String.format(Locale.US, "[%ds-%ds] %s", relStartSec, relEndSec, line.text)
                     }
                     chunks.add(
                         TranscriptChunkEntity(

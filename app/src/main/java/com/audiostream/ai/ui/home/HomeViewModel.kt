@@ -262,6 +262,13 @@ class HomeViewModel(
         scanStatusMessage.value = "Queued transcription for ${item.title.take(28)}"
     }
 
+    fun rescanAdsForEpisode(item: MediaItemEntity) {
+        viewModelScope.launch {
+            database.mediaDao().updateAdScanStatus(item.id, MediaItemEntity.AD_SCAN_PENDING)
+            processPendingAdScans()
+        }
+    }
+
     fun checkAiCoreStatus() {
         val classifier = aiCoreClassifier ?: run {
             aiCoreStatus.value = AiCoreStatus.UNAVAILABLE

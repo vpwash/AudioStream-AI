@@ -72,20 +72,21 @@ class TranscriptionPipelineTest {
     @Test
     fun groupIntoOverlappingChunksPreservesSlidingWindows() {
         val lines = listOf(
-            TranscriptLine(startMs = 0L, endMs = 29_000L, text = "Intro line."),
-            TranscriptLine(startMs = 215_000L, endMs = 240_000L, text = "Overlap line."),
-            TranscriptLine(startMs = 245_000L, endMs = 274_000L, text = "Second chunk line.")
+            TranscriptLine(startMs = 0L, endMs = 15_000L, text = "Intro line."),
+            TranscriptLine(startMs = 105_000L, endMs = 120_000L, text = "Overlap line."),
+            TranscriptLine(startMs = 120_000L, endMs = 135_000L, text = "Second chunk line.")
         )
 
         val chunks = SherpaWhisperTranscriber.groupIntoOverlappingChunks("ep1", lines)
         assertEquals(2, chunks.size)
         assertEquals(0L, chunks[0].startMs)
-        assertEquals(240_000L, chunks[0].endMs)
-        assertTrue(chunks[0].textWithTimestamps.contains("Overlap line."))
+        assertEquals(120_000L, chunks[0].endMs)
+        assertTrue(chunks[0].textWithTimestamps.contains("[0s-15s] Intro line."))
+        assertTrue(chunks[0].textWithTimestamps.contains("[105s-120s] Overlap line."))
 
-        assertEquals(210_000L, chunks[1].startMs)
-        assertEquals(274_000L, chunks[1].endMs)
-        assertTrue(chunks[1].textWithTimestamps.contains("Overlap line."))
-        assertTrue(chunks[1].textWithTimestamps.contains("Second chunk line."))
+        assertEquals(100_000L, chunks[1].startMs)
+        assertEquals(135_000L, chunks[1].endMs)
+        assertTrue(chunks[1].textWithTimestamps.contains("[5s-20s] Overlap line."))
+        assertTrue(chunks[1].textWithTimestamps.contains("[20s-35s] Second chunk line."))
     }
 }

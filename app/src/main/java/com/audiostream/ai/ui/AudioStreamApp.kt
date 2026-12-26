@@ -178,6 +178,7 @@ fun AudioStreamApp(
                         },
                         onRemoveItem = homeViewModel::removeItem,
                         onRetryTranscription = homeViewModel::retryTranscription,
+                        onRescanAds = homeViewModel::rescanAdsForEpisode,
                         onDownloadItem = homeViewModel::downloadEpisode,
                         onDeleteDownload = homeViewModel::deleteDownload,
                         onProcessPendingScans = homeViewModel::processPendingAdScans,
