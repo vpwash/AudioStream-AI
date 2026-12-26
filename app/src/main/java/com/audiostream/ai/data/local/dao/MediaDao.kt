@@ -65,7 +65,13 @@ interface MediaDao {
     @Query("UPDATE media_items SET aiSummaryJson = :summaryJson WHERE id = :id")
     suspend fun updateAiSummaryJson(id: String, summaryJson: String?)
 
-    @Query("SELECT * FROM media_items WHERE downloadStatus = 'DOWNLOADED' AND transcriptionStatus IN ('PENDING', 'FAILED') ORDER BY publishedAt DESC")
+    @Query("UPDATE media_items SET transcriptUrl = :url, transcriptMimeType = :mimeType WHERE id = :id")
+    suspend fun updateTranscriptMetadata(id: String, url: String?, mimeType: String?)
+
+    @Query(
+        "SELECT * FROM media_items WHERE (downloadStatus = 'DOWNLOADED' OR transcriptUrl IS NOT NULL) " +
+            "AND transcriptionStatus IN ('PENDING', 'FAILED') ORDER BY publishedAt DESC"
+    )
     suspend fun getDownloadedPendingTranscription(): List<MediaItemEntity>
 
     @Query("SELECT * FROM media_items WHERE sourceId = :sourceId AND downloadStatus = 'DOWNLOADED' ORDER BY publishedAt DESC")

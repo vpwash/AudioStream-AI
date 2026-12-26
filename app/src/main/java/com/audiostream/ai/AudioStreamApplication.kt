@@ -8,6 +8,7 @@ import com.audiostream.ai.data.local.AppPreferences
 import com.audiostream.ai.data.remote.NewPipeDownloader
 import com.audiostream.ai.data.remote.PodcastRssParser
 import com.audiostream.ai.data.remote.PodcastSearchApi
+import com.audiostream.ai.data.remote.RssTranscriptFetcher
 import com.audiostream.ai.data.remote.SponsorBlockApi
 import com.audiostream.ai.data.remote.YouTubeRepository
 import com.audiostream.ai.data.update.AppUpdateManager
@@ -30,6 +31,7 @@ class AppContainer(application: Application) {
     val database: AppDatabase = AppDatabase.getInstance(application)
     val preferences: AppPreferences = AppPreferences(application)
     val rssParser: PodcastRssParser = PodcastRssParser()
+    val rssTranscriptFetcher: RssTranscriptFetcher = RssTranscriptFetcher(okHttpClient)
     val podcastSearchApi: PodcastSearchApi = PodcastSearchApi(okHttpClient)
     val sponsorBlockApi: SponsorBlockApi = SponsorBlockApi(okHttpClient)
     val youTubeRepository: YouTubeRepository = YouTubeRepository()

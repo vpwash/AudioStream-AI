@@ -50,6 +50,9 @@ class PodcastRssParser {
         var itemEnclosureUrl: String? = null
         var itemDurationMs = 0L
         var itemPublishedAt = 0L
+        var itemTranscriptUrl: String? = null
+        var itemTranscriptMime: String? = null
+        var itemTranscriptPriority = Int.MAX_VALUE
 
         var currentTag: String? = null
         var currentNamespace: String? = null
@@ -74,6 +77,9 @@ class PodcastRssParser {
                             itemEnclosureUrl = null
                             itemDurationMs = 0L
                             itemPublishedAt = 0L
+                            itemTranscriptUrl = null
+                            itemTranscriptMime = null
+                            itemTranscriptPriority = Int.MAX_VALUE
                         }
                         "image" -> {
                             if (ns.contains("itunes") || parser.getAttributeValue(null, "href") != null) {
@@ -90,6 +96,21 @@ class PodcastRssParser {
                                 val url = parser.getAttributeValue(null, "url")
                                 if (!url.isNullOrBlank()) {
                                     itemEnclosureUrl = url
+                                }
+                            }
+                        }
+                        "transcript" -> {
+                            if (inItem) {
+                                val url = parser.getAttributeValue(null, "url")?.trim()
+                                val type = parser.getAttributeValue(null, "type")?.trim()
+                                val rel = parser.getAttributeValue(null, "rel")?.trim()
+                                if (!url.isNullOrBlank()) {
+                                    val priority = transcriptFormatPriority(url, type, rel)
+                                    if (priority < itemTranscriptPriority) {
+                                        itemTranscriptPriority = priority
+                                        itemTranscriptUrl = url
+                                        itemTranscriptMime = type
+                                    }
                                 }
                             }
                         }
@@ -138,7 +159,9 @@ class PodcastRssParser {
                                         artworkUrl = itemArtwork ?: feedArtwork,
                                         durationMs = itemDurationMs,
                                         publishedAt = if (itemPublishedAt > 0L) itemPublishedAt else System.currentTimeMillis(),
-                                        remoteUrl = itemEnclosureUrl
+                                        remoteUrl = itemEnclosureUrl,
+                                        transcriptUrl = itemTranscriptUrl,
+                                        transcriptMimeType = itemTranscriptMime
                                     )
                                 )
                             }
@@ -234,6 +257,24 @@ class PodcastRssParser {
                 }
             }
             return 0L
+        }
+
+        /**
+         * Ranks Podcasting 2.0 transcript formats (lower = better).
+         * Returns Int.MAX_VALUE for untimestamped formats (plain text / HTML) that cannot
+         * be used for timestamp-accurate ad skipping.
+         */
+        internal fun transcriptFormatPriority(url: String, mimeType: String?, rel: String?): Int {
+            val mime = mimeType?.lowercase(Locale.US).orEmpty()
+            val lowerUrl = url.substringBefore('?').lowercase(Locale.US)
+            val captionBonus = if (rel.equals("captions", ignoreCase = true)) 0 else 1
+
+            return when {
+                mime.contains("vtt") || lowerUrl.endsWith(".vtt") -> 10 + captionBonus
+                mime.contains("srt") || mime.contains("subrip") || lowerUrl.endsWith(".srt") -> 20 + captionBonus
+                mime.contains("json") || lowerUrl.endsWith(".json") -> 30 + captionBonus
+                else -> Int.MAX_VALUE
+            }
         }
     }
 }

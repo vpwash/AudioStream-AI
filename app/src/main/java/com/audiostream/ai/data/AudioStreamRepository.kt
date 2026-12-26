@@ -311,6 +311,15 @@ class AudioStreamRepository(
         }
         upsertSourcePreservingSettings(parsed.source)
         mediaDao.insertAllIgnore(parsed.episodes)
+        for (episode in parsed.episodes) {
+            if (!episode.transcriptUrl.isNullOrBlank()) {
+                mediaDao.updateTranscriptMetadata(
+                    id = episode.id,
+                    url = episode.transcriptUrl,
+                    mimeType = episode.transcriptMimeType
+                )
+            }
+        }
         enqueueAutoDownloadsForSource(parsed.source.id)
         return parsed.source
     }
@@ -413,8 +422,9 @@ class AudioStreamRepository(
         val pending = mediaDao.getDownloadedPendingTranscription()
         var queued = 0
         for (item in pending) {
+            val hasRssTranscript = !item.transcriptUrl.isNullOrBlank()
             val file = item.localFilePath?.let { File(it) }
-            if (file != null && file.exists()) {
+            if (hasRssTranscript || (file != null && file.exists())) {
                 TranscriptionWorker.enqueue(context, item.id)
                 queued++
             }

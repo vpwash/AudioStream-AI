@@ -75,4 +75,41 @@ class PodcastRssParserTest {
         assertEquals(754_000L, parsed.episodes[0].durationMs)
         assertEquals("https://example.com/ep1.mp3", parsed.episodes[0].remoteUrl)
     }
+
+    @Test
+    fun `parses podcast transcript tag preferring timestamped VTT over SRT and plain text`() {
+        val rss = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <rss version="2.0" xmlns:podcast="https://podcastindex.org/namespace/1.0">
+              <channel>
+                <title>Podcasting 2.0 Show</title>
+                <item>
+                  <title>Ep With Transcripts</title>
+                  <guid>ep-t-1</guid>
+                  <enclosure url="https://example.com/ep.mp3" type="audio/mpeg" length="100" />
+                  <podcast:transcript url="https://example.com/ep.txt" type="text/plain" />
+                  <podcast:transcript url="https://example.com/ep.srt" type="application/srt" />
+                  <podcast:transcript url="https://example.com/ep.vtt" type="text/vtt" rel="captions" />
+                </item>
+                <item>
+                  <title>Ep Plain Text Only</title>
+                  <guid>ep-t-2</guid>
+                  <enclosure url="https://example.com/ep2.mp3" type="audio/mpeg" length="100" />
+                  <podcast:transcript url="https://example.com/ep2.txt" type="text/plain" />
+                </item>
+              </channel>
+            </rss>
+        """.trimIndent()
+
+        val parsed = parser.parseRss(
+            inputStream = ByteArrayInputStream(rss.toByteArray()),
+            feedUrl = "https://example.com/p2.xml",
+            parserProvider = { KXmlParser() }
+        )
+
+        assertEquals(2, parsed.episodes.size)
+        assertEquals("https://example.com/ep.vtt", parsed.episodes[0].transcriptUrl)
+        assertEquals("text/vtt", parsed.episodes[0].transcriptMimeType)
+        assertEquals(null, parsed.episodes[1].transcriptUrl)
+    }
 }

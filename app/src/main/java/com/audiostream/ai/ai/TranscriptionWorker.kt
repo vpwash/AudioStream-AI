@@ -39,12 +39,37 @@ class TranscriptionWorker(
         val chunkDao = app.container.database.transcriptChunkDao()
 
         val item = mediaDao.getById(mediaId) ?: return@withContext Result.failure()
-        val localPath = item.localFilePath ?: return@withContext Result.failure()
-        val audioFile = File(localPath)
-        if (!audioFile.exists() || audioFile.length() <= 0L) {
+
+        // Fast path: fetch free Podcasting 2.0 <podcast:transcript> from RSS without running Whisper on-device
+        val rssTranscriptUrl = item.transcriptUrl?.takeIf { it.isNotBlank() }
+        if (rssTranscriptUrl != null) {
+            mediaDao.updateTranscriptionStatus(mediaId, MediaItemEntity.TRANSCRIPTION_TRANSCRIBING)
+            try {
+                val rssChunks = app.container.rssTranscriptFetcher.fetchTranscriptChunks(
+                    mediaItemId = mediaId,
+                    transcriptUrl = rssTranscriptUrl,
+                    mimeType = item.transcriptMimeType
+                )
+                if (rssChunks.isNotEmpty()) {
+                    chunkDao.replaceChunks(mediaId, rssChunks)
+                    mediaDao.updateTranscriptionStatus(mediaId, MediaItemEntity.TRANSCRIPTION_TRANSCRIBED)
+                    mediaDao.updateAdScanStatus(mediaId, MediaItemEntity.AD_SCAN_PENDING)
+                    return@withContext Result.success()
+                }
+            } catch (ce: CancellationException) {
+                mediaDao.updateTranscriptionStatus(mediaId, MediaItemEntity.TRANSCRIPTION_PENDING)
+                throw ce
+            } catch (t: Throwable) {
+                Log.w(TAG, "RSS transcript fetch failed for $mediaId ($rssTranscriptUrl); checking local Whisper fallback", t)
+            }
+        }
+
+        val localPath = item.localFilePath
+        val audioFile = localPath?.let { File(it) }
+        if (audioFile == null || !audioFile.exists() || audioFile.length() <= 0L) {
             mediaDao.updateTranscriptionStatus(mediaId, MediaItemEntity.TRANSCRIPTION_FAILED)
             return@withContext Result.failure(
-                workDataOf(KEY_ERROR to "Downloaded audio file is missing or empty")
+                workDataOf(KEY_ERROR to "No RSS transcript available and episode audio is not downloaded")
             )
         }
 

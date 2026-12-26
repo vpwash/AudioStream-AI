@@ -620,14 +620,16 @@ private fun EpisodeCard(
                             }
                         )
                     }
-                    if (item.downloadStatus == MediaItemEntity.DOWNLOAD_DOWNLOADED) {
+                    if (item.downloadStatus == MediaItemEntity.DOWNLOAD_DOWNLOADED || !item.transcriptUrl.isNullOrBlank()) {
+                        val hasRssTranscript = !item.transcriptUrl.isNullOrBlank()
                         DropdownMenuItem(
                             text = {
                                 Text(
-                                    if (item.transcriptionStatus == MediaItemEntity.TRANSCRIPTION_FAILED) {
-                                        "Retry Transcribe"
-                                    } else {
-                                        "Transcribe (Whisper)"
+                                    when {
+                                        item.transcriptionStatus == MediaItemEntity.TRANSCRIPTION_FAILED ->
+                                            if (hasRssTranscript) "Retry RSS Transcript" else "Retry Transcribe"
+                                        hasRssTranscript -> "Fetch RSS Transcript"
+                                        else -> "Transcribe (Whisper)"
                                     }
                                 )
                             },
