@@ -17,7 +17,11 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.drm.DrmSessionManagerProvider
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
@@ -97,13 +101,64 @@ class AudioPlaybackService : MediaLibraryService() {
             }
         }
 
+        val defaultMediaSourceFactory = DefaultMediaSourceFactory(resolvingDataSourceFactory)
+        val directMediaSourceFactory = DefaultMediaSourceFactory(baseDataSourceFactory)
+        val youtubeVideoAwareFactory = object : MediaSource.Factory {
+            override fun setDrmSessionManagerProvider(drmSessionManagerProvider: DrmSessionManagerProvider): MediaSource.Factory {
+                defaultMediaSourceFactory.setDrmSessionManagerProvider(drmSessionManagerProvider)
+                directMediaSourceFactory.setDrmSessionManagerProvider(drmSessionManagerProvider)
+                return this
+            }
+
+            override fun setLoadErrorHandlingPolicy(loadErrorHandlingPolicy: LoadErrorHandlingPolicy): MediaSource.Factory {
+                defaultMediaSourceFactory.setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
+                directMediaSourceFactory.setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
+                return this
+            }
+
+            override fun getSupportedTypes(): IntArray = defaultMediaSourceFactory.supportedTypes
+
+            override fun createMediaSource(mediaItem: MediaItem): MediaSource {
+                val rawUri = mediaItem.localConfiguration?.uri?.toString()
+                val target = rawUri?.let { YouTubeLazyUri.parse(it) }
+                if (target != null && target.preferVideo) {
+                    val resolved = container.youTubeRepository.getCachedVideoPlayback(target.videoId)
+                        ?: runCatching {
+                            runBlocking(Dispatchers.IO) {
+                                container.youTubeRepository.resolveVideoPlaybackCached(
+                                    videoId = target.videoId,
+                                    videoUrl = target.videoUrl
+                                )
+                            }
+                        }.getOrNull()
+                    if (resolved != null) {
+                        val videoItem = mediaItem.buildUpon()
+                            .setUri(Uri.parse(resolved.videoUrl))
+                            .build()
+                        val videoSource = directMediaSourceFactory.createMediaSource(videoItem)
+                        if (!resolved.audioUrl.isNullOrBlank()) {
+                            val audioItem = MediaItem.fromUri(Uri.parse(resolved.audioUrl))
+                            val audioSource = directMediaSourceFactory.createMediaSource(audioItem)
+                            return MergingMediaSource(
+                                /* adjustPeriodTimeOffsets = */ true,
+                                videoSource,
+                                audioSource
+                            )
+                        }
+                        return videoSource
+                    }
+                }
+                return defaultMediaSourceFactory.createMediaSource(mediaItem)
+            }
+        }
+
         val exoPlayer = ExoPlayer.Builder(this)
             .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .setSeekBackIncrementMs(SEEK_BACK_INCREMENT_MS)
             .setSeekForwardIncrementMs(SEEK_FORWARD_INCREMENT_MS)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(resolvingDataSourceFactory))
+            .setMediaSourceFactory(youtubeVideoAwareFactory)
             .build()
 
         player = exoPlayer
@@ -374,6 +429,14 @@ class AudioPlaybackService : MediaLibraryService() {
                                 ?: (container.repository.getFeedSource(entity.sourceId)?.preferVideo == true)
                         } else {
                             false
+                        }
+                        if (entity.type == MediaItemEntity.TYPE_YOUTUBE && preferVideo) {
+                            runCatching {
+                                container.youTubeRepository.resolveVideoPlaybackCached(
+                                    videoId = entity.id,
+                                    videoUrl = entity.remoteUrl
+                                )
+                            }
                         }
                         val lazyOrDirectUri = container.repository.buildPlaybackUri(
                             item = entity,

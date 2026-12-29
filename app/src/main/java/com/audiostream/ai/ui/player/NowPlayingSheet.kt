@@ -52,6 +52,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import android.view.LayoutInflater
+import android.view.ViewGroup
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -168,6 +169,10 @@ fun NowPlayingSheet(
                         factory = { ctx ->
                             val view = LayoutInflater.from(ctx)
                                 .inflate(R.layout.video_player_view, null, false) as PlayerView
+                            view.layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
                             view.player = player
                             view
                         },

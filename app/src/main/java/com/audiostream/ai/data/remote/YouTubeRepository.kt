@@ -24,9 +24,15 @@ data class ParsedYouTubeSource(
     val items: List<MediaItemEntity>
 )
 
+data class ResolvedYouTubeVideo(
+    val videoUrl: String,
+    val audioUrl: String? = null
+)
+
 class YouTubeRepository(
     private val streamUrlCache: YouTubeStreamUrlCache = YouTubeStreamUrlCache()
 ) {
+    private val videoPlaybackCache = java.util.concurrent.ConcurrentHashMap<String, Pair<ResolvedYouTubeVideo, Long>>()
 
     suspend fun resolveAudioStreamUrl(videoUrl: String): String = withContext(Dispatchers.IO) {
         val streamInfo = StreamInfo.getInfo(ServiceList.YouTube, videoUrl)
@@ -40,20 +46,45 @@ class YouTubeRepository(
         selected.content
     }
 
-    suspend fun resolveVideoStreamUrl(videoUrl: String): String = withContext(Dispatchers.IO) {
+    suspend fun resolveVideoPlayback(videoUrl: String): ResolvedYouTubeVideo = withContext(Dispatchers.IO) {
         val streamInfo = StreamInfo.getInfo(ServiceList.YouTube, videoUrl)
+        val videoOnlyStreams = streamInfo.videoOnlyStreams.orEmpty().filter { it.content.isNotBlank() }
+        val audioStreams = streamInfo.audioStreams.orEmpty().filter { it.content.isNotBlank() }
+
+        // Prefer adaptive H.264/MP4 video-only (up to 720p) + original-language audio via MergingMediaSource,
+        // because YouTube often omits or degrades muxed progressive streams.
+        if (videoOnlyStreams.isNotEmpty() && audioStreams.isNotEmpty()) {
+            val bestVideo = selectBestVideoStream(videoOnlyStreams)
+            val bestAudio = selectBestAudioStream(
+                streams = audioStreams,
+                videoLanguage = streamInfo.languageInfo
+            )
+            return@withContext ResolvedYouTubeVideo(
+                videoUrl = bestVideo.content,
+                audioUrl = bestAudio.content
+            )
+        }
+
         val muxedStreams = streamInfo.videoStreams.orEmpty().filter { it.content.isNotBlank() }
         if (muxedStreams.isNotEmpty()) {
-            return@withContext selectBestMuxedVideoStream(muxedStreams).content
+            return@withContext ResolvedYouTubeVideo(
+                videoUrl = selectBestVideoStream(muxedStreams).content,
+                audioUrl = null
+            )
         }
-        // Fallback to audio-only if YouTube exposes no muxed video+audio stream for this item
-        val audioStreams = streamInfo.audioStreams
+
         require(audioStreams.isNotEmpty()) { "No playable streams found for $videoUrl" }
-        selectBestAudioStream(
-            streams = audioStreams,
-            videoLanguage = streamInfo.languageInfo
-        ).content
+        ResolvedYouTubeVideo(
+            videoUrl = selectBestAudioStream(
+                streams = audioStreams,
+                videoLanguage = streamInfo.languageInfo
+            ).content,
+            audioUrl = null
+        )
     }
+
+    suspend fun resolveVideoStreamUrl(videoUrl: String): String =
+        resolveVideoPlayback(videoUrl).videoUrl
 
     suspend fun resolveAudioStreamUrlCached(videoId: String, videoUrl: String): String {
         return streamUrlCache.getOrResolve(videoId) {
@@ -61,22 +92,47 @@ class YouTubeRepository(
         }
     }
 
-    suspend fun resolveVideoStreamUrlCached(videoId: String, videoUrl: String): String {
-        return streamUrlCache.getOrResolve("$videoId:video") {
-            resolveVideoStreamUrl(videoUrl)
+    suspend fun resolveVideoPlaybackCached(videoId: String, videoUrl: String): ResolvedYouTubeVideo {
+        val now = System.currentTimeMillis()
+        val cached = videoPlaybackCache[videoId]
+        if (cached != null && now < cached.second) {
+            return cached.first
         }
+        val resolved = resolveVideoPlayback(videoUrl)
+        videoPlaybackCache[videoId] = resolved to (now + YouTubeStreamUrlCache.DEFAULT_TTL_MS)
+        return resolved
+    }
+
+    fun getCachedVideoPlayback(videoId: String): ResolvedYouTubeVideo? {
+        val cached = videoPlaybackCache[videoId] ?: return null
+        if (System.currentTimeMillis() >= cached.second) {
+            videoPlaybackCache.remove(videoId)
+            return null
+        }
+        return cached.first
+    }
+
+    suspend fun resolveVideoStreamUrlCached(videoId: String, videoUrl: String): String {
+        return resolveVideoPlaybackCached(videoId, videoUrl).videoUrl
     }
 
     fun invalidateCachedStreamUrl(videoId: String) {
         streamUrlCache.invalidate(videoId)
         streamUrlCache.invalidate("$videoId:video")
+        videoPlaybackCache.remove(videoId)
     }
 
-    internal fun selectBestMuxedVideoStream(streams: List<VideoStream>): VideoStream {
+    internal fun selectBestVideoStream(streams: List<VideoStream>): VideoStream {
         require(streams.isNotEmpty()) { "Video streams list must not be empty" }
+        // Prefer H.264 (avc1) in MP4 for universal hardware decoding on Android, then any MP4, then any stream
+        val h264Mp4 = streams.filter {
+            it.format?.mimeType?.equals("video/mp4", ignoreCase = true) == true &&
+                (it.codec?.startsWith("avc1", ignoreCase = true) == true || it.codec.isNullOrBlank())
+        }
         val mp4Streams = streams.filter { it.format?.mimeType?.equals("video/mp4", ignoreCase = true) == true }
-        val pool = mp4Streams.ifEmpty { streams }
-        // Prefer <= 720p for smooth mobile playback without excessive data usage, picking highest available
+        val pool = h264Mp4.ifEmpty { mp4Streams.ifEmpty { streams } }
+
+        // Prefer <= 720p for crisp mobile playback without excessive bandwidth
         val underOrAt720 = pool.filter { parseResolutionHeight(it.resolution) in 1..720 }
         val targetPool = underOrAt720.ifEmpty { pool }
         return targetPool.maxBy { parseResolutionHeight(it.resolution) }
