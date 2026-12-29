@@ -224,6 +224,12 @@ class HomeViewModel(
         }
     }
 
+    fun setChannelPreferVideo(sourceId: String, preferVideo: Boolean) {
+        viewModelScope.launch {
+            repository.setChannelPreferVideo(sourceId, preferVideo)
+        }
+    }
+
     fun markPlayed(item: MediaItemEntity, played: Boolean, activePlayingMediaId: String?) {
         viewModelScope.launch {
             repository.markPlayed(item.id, played, activePlayingMediaId = activePlayingMediaId)

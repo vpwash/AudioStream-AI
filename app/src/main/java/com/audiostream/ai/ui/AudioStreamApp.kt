@@ -74,6 +74,7 @@ fun AudioStreamApp(
     val feedsState by feedsViewModel.uiState.collectAsStateWithLifecycle()
     val settingsState by settingsViewModel.uiState.collectAsStateWithLifecycle()
     val playerState by playerViewModel.uiState.collectAsStateWithLifecycle()
+    val activePlayer by playerViewModel.playerFlow.collectAsStateWithLifecycle()
 
     var showNowPlaying by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -182,7 +183,11 @@ fun AudioStreamApp(
                         onDownloadItem = homeViewModel::downloadEpisode,
                         onDeleteDownload = homeViewModel::deleteDownload,
                         onProcessPendingScans = homeViewModel::processPendingAdScans,
-                        onUpdateChannelSettings = homeViewModel::updateChannelSettings
+                        onUpdateChannelSettings = homeViewModel::updateChannelSettings,
+                        onToggleChannelPreferVideo = { sourceId, preferVideo ->
+                            homeViewModel.setChannelPreferVideo(sourceId, preferVideo)
+                            playerViewModel.onChannelVideoPreferenceChanged(sourceId, preferVideo)
+                        }
                     )
                 }
                 composable(AppDestination.SOURCES.route) {
@@ -234,6 +239,7 @@ fun AudioStreamApp(
     if (showNowPlaying && playerState.currentItem != null) {
         NowPlayingSheet(
             state = playerState,
+            player = activePlayer,
             isGeneratingInsights = homeState.generatingInsightsForId == playerState.currentMediaId,
             onDismiss = { showNowPlaying = false },
             onSeek = playerViewModel::seekTo,
@@ -245,6 +251,7 @@ fun AudioStreamApp(
             onToggleAutoSkip = playerViewModel::toggleAutoSkipForCurrentTrack,
             onToggleSkipSilence = playerViewModel::toggleSkipSilence,
             onToggleVoiceBoost = playerViewModel::toggleVoiceBoost,
+            onSetVideoMode = playerViewModel::setYouTubeVideoMode,
             onGenerateInsights = homeViewModel::generateInsightsForEpisode
         )
     }

@@ -23,15 +23,18 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Forward30
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -48,11 +51,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.audiostream.ai.data.local.entity.MediaItemEntity
 import com.audiostream.ai.data.local.entity.SkipSegmentEntity
 import com.audiostream.ai.ui.theme.AiCoreViolet
 import com.audiostream.ai.ui.theme.Indigo400
+import com.audiostream.ai.ui.theme.Indigo950
 import com.audiostream.ai.ui.theme.Slate200
 import com.audiostream.ai.ui.theme.Slate50
 import com.audiostream.ai.ui.theme.Slate800
@@ -60,10 +69,12 @@ import com.audiostream.ai.ui.theme.Slate900
 import com.audiostream.ai.ui.theme.Slate950
 import com.audiostream.ai.ui.theme.SponsorAmber
 
+@androidx.annotation.OptIn(UnstableApi::class)
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NowPlayingSheet(
     state: PlayerUiState,
+    player: Player?,
     isGeneratingInsights: Boolean,
     onDismiss: () -> Unit,
     onSeek: (Long) -> Unit,
@@ -75,10 +86,12 @@ fun NowPlayingSheet(
     onToggleAutoSkip: () -> Unit,
     onToggleSkipSilence: () -> Unit,
     onToggleVoiceBoost: () -> Unit,
+    onSetVideoMode: (Boolean) -> Unit,
     onGenerateInsights: (String) -> Unit
 ) {
     val item = state.currentItem ?: return
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val isYouTube = item.type == MediaItemEntity.TYPE_YOUTUBE
 
     val sponsorCount = state.skipSegments.count { it.source == SkipSegmentEntity.SOURCE_SPONSORBLOCK }
     val aiCoreCount = state.skipSegments.count { it.source == SkipSegmentEntity.SOURCE_AICORE_AD }
@@ -97,28 +110,105 @@ fun NowPlayingSheet(
                 .padding(bottom = 32.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(0.62f)
-                    .aspectRatio(1f)
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(Slate800),
-                contentAlignment = Alignment.Center
-            ) {
-                if (!item.artworkUrl.isNullOrBlank()) {
-                    AsyncImage(
-                        model = item.artworkUrl,
-                        contentDescription = item.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxWidth().aspectRatio(1f)
+            if (isYouTube) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilterChip(
+                        selected = !state.isVideoMode,
+                        onClick = { if (state.isVideoMode) onSetVideoMode(false) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Headphones,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = { Text("Audio Only") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = Indigo950,
+                            selectedLabelColor = Indigo400,
+                            selectedLeadingIconColor = Indigo400
+                        )
                     )
-                } else {
-                    Icon(
-                        imageVector = Icons.Rounded.GraphicEq,
-                        contentDescription = null,
-                        tint = Indigo400,
-                        modifier = Modifier.size(72.dp)
+                    FilterChip(
+                        selected = state.isVideoMode,
+                        onClick = { if (!state.isVideoMode) onSetVideoMode(true) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Videocam,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = { Text("Video") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = SponsorAmber.copy(alpha = 0.25f),
+                            selectedLabelColor = SponsorAmber,
+                            selectedLeadingIconColor = SponsorAmber
+                        )
                     )
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+
+            if (isYouTube && state.isVideoMode && player != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(16f / 9f)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Slate950),
+                    contentAlignment = Alignment.Center
+                ) {
+                    AndroidView(
+                        factory = { ctx ->
+                            PlayerView(ctx).apply {
+                                useController = false
+                                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+                                this.player = player
+                            }
+                        },
+                        update = { view ->
+                            if (view.player !== player) {
+                                view.player = player
+                            }
+                        },
+                        onRelease = { view ->
+                            view.player = null
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(16f / 9f)
+                    )
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.62f)
+                        .aspectRatio(1f)
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(Slate800),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (!item.artworkUrl.isNullOrBlank()) {
+                        AsyncImage(
+                            model = item.artworkUrl,
+                            contentDescription = item.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxWidth().aspectRatio(1f)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.GraphicEq,
+                            contentDescription = null,
+                            tint = Indigo400,
+                            modifier = Modifier.size(72.dp)
+                        )
+                    }
                 }
             }
 

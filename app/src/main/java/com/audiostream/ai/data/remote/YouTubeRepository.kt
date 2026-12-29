@@ -15,6 +15,7 @@ import org.schabi.newpipe.extractor.stream.AudioStream
 import org.schabi.newpipe.extractor.stream.AudioTrackType
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
+import org.schabi.newpipe.extractor.stream.VideoStream
 import java.util.Locale
 import java.util.UUID
 
@@ -39,14 +40,51 @@ class YouTubeRepository(
         selected.content
     }
 
+    suspend fun resolveVideoStreamUrl(videoUrl: String): String = withContext(Dispatchers.IO) {
+        val streamInfo = StreamInfo.getInfo(ServiceList.YouTube, videoUrl)
+        val muxedStreams = streamInfo.videoStreams.orEmpty().filter { it.content.isNotBlank() }
+        if (muxedStreams.isNotEmpty()) {
+            return@withContext selectBestMuxedVideoStream(muxedStreams).content
+        }
+        // Fallback to audio-only if YouTube exposes no muxed video+audio stream for this item
+        val audioStreams = streamInfo.audioStreams
+        require(audioStreams.isNotEmpty()) { "No playable streams found for $videoUrl" }
+        selectBestAudioStream(
+            streams = audioStreams,
+            videoLanguage = streamInfo.languageInfo
+        ).content
+    }
+
     suspend fun resolveAudioStreamUrlCached(videoId: String, videoUrl: String): String {
         return streamUrlCache.getOrResolve(videoId) {
             resolveAudioStreamUrl(videoUrl)
         }
     }
 
+    suspend fun resolveVideoStreamUrlCached(videoId: String, videoUrl: String): String {
+        return streamUrlCache.getOrResolve("$videoId:video") {
+            resolveVideoStreamUrl(videoUrl)
+        }
+    }
+
     fun invalidateCachedStreamUrl(videoId: String) {
         streamUrlCache.invalidate(videoId)
+        streamUrlCache.invalidate("$videoId:video")
+    }
+
+    internal fun selectBestMuxedVideoStream(streams: List<VideoStream>): VideoStream {
+        require(streams.isNotEmpty()) { "Video streams list must not be empty" }
+        val mp4Streams = streams.filter { it.format?.mimeType?.equals("video/mp4", ignoreCase = true) == true }
+        val pool = mp4Streams.ifEmpty { streams }
+        // Prefer <= 720p for smooth mobile playback without excessive data usage, picking highest available
+        val underOrAt720 = pool.filter { parseResolutionHeight(it.resolution) in 1..720 }
+        val targetPool = underOrAt720.ifEmpty { pool }
+        return targetPool.maxBy { parseResolutionHeight(it.resolution) }
+    }
+
+    private fun parseResolutionHeight(resolution: String?): Int {
+        if (resolution.isNullOrBlank()) return 0
+        return resolution.takeWhile { it.isDigit() }.toIntOrNull() ?: 0
     }
 
     suspend fun searchChannels(query: String): List<SourceSearchResult> = withContext(Dispatchers.IO) {

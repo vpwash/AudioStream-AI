@@ -46,6 +46,12 @@ interface FeedDao {
     @Query("UPDATE feed_sources SET lastSyncedAt = :timestamp WHERE id = :id")
     suspend fun updateLastSynced(id: String, timestamp: Long)
 
+    @Query("SELECT * FROM feed_sources WHERE id = :id LIMIT 1")
+    fun observeById(id: String): Flow<FeedSourceEntity?>
+
+    @Query("UPDATE feed_sources SET preferVideo = :preferVideo WHERE id = :id")
+    suspend fun updatePreferVideo(id: String, preferVideo: Boolean)
+
     @Query(
         "UPDATE feed_sources SET playbackSpeed = :playbackSpeed, introSkipSec = :introSkipSec, " +
             "outroSkipSec = :outroSkipSec, autoDownloadEnabled = :autoDownloadEnabled, " +

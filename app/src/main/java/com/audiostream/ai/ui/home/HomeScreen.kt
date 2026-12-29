@@ -93,6 +93,7 @@ fun HomeScreen(
     onDeleteDownload: (MediaItemEntity) -> Unit,
     onProcessPendingScans: () -> Unit,
     onUpdateChannelSettings: (String, Float?, Int, Int, Boolean, Int, DownloadDeletePolicy) -> Unit,
+    onToggleChannelPreferVideo: (String, Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var showChannelSettingsFor by remember { mutableStateOf<FeedSourceEntity?>(null) }
@@ -289,6 +290,28 @@ fun HomeScreen(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
+                if (activeChannel.type != FeedSourceEntity.TYPE_PODCAST_RSS) {
+                    FilterChip(
+                        selected = activeChannel.preferVideo,
+                        onClick = {
+                            onToggleChannelPreferVideo(activeChannel.id, !activeChannel.preferVideo)
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = if (activeChannel.preferVideo) Icons.Rounded.VideoLibrary else Icons.Rounded.GraphicEq,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = { Text(if (activeChannel.preferVideo) "Video" else "Audio") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = SponsorAmber.copy(alpha = 0.25f),
+                            selectedLabelColor = SponsorAmber,
+                            selectedLeadingIconColor = SponsorAmber
+                        )
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                }
                 IconButton(
                     onClick = { showChannelSettingsFor = activeChannel },
                     modifier = Modifier.size(36.dp)

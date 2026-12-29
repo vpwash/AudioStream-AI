@@ -47,6 +47,7 @@ data class PlayerUiState(
     val seekForwardSec: Int = 30,
     val skipSilenceEnabled: Boolean = false,
     val voiceBoostEnabled: Boolean = false,
+    val isVideoMode: Boolean = false,
     val aiInsights: EpisodeAiInsights? = null
 )
 
@@ -63,10 +64,14 @@ class PlayerViewModel(
     private var positionJob: Job? = null
     private var segmentJob: Job? = null
     private var itemJob: Job? = null
+    private var sourceJob: Job? = null
     private var sleepTimerJob: Job? = null
 
     private val _uiState = MutableStateFlow(PlayerUiState())
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
+
+    private val _player = MutableStateFlow<Player?>(null)
+    val playerFlow: StateFlow<Player?> = _player.asStateFlow()
 
     private val _skipToasts = MutableSharedFlow<SkipEvent>(extraBufferCapacity = 8)
     val skipToasts: SharedFlow<SkipEvent> = _skipToasts.asSharedFlow()
@@ -110,6 +115,7 @@ class PlayerViewModel(
                 runCatching {
                     val mc = future.get()
                     controller = mc
+                    _player.value = mc
                     mc.addListener(playerListener)
                     syncFromController(mc)
                     startPositionTicker()
@@ -163,15 +169,30 @@ class PlayerViewModel(
     private fun loadTrackDetails(mediaId: String) {
         segmentJob?.cancel()
         itemJob?.cancel()
+        sourceJob?.cancel()
         itemJob = viewModelScope.launch {
+            var observedSourceId: String? = null
             repository.observeMediaItem(mediaId).collect { entity ->
                 if (entity != null) {
+                    val isYouTube = entity.type == MediaItemEntity.TYPE_YOUTUBE
                     _uiState.update {
                         it.copy(
                             currentItem = entity,
                             durationMs = if (it.durationMs > 0L) it.durationMs else entity.durationMs,
+                            isVideoMode = if (isYouTube) it.isVideoMode else false,
                             aiInsights = EpisodeAiInsights.fromJson(entity.aiSummaryJson)
                         )
+                    }
+                    if (isYouTube && observedSourceId != entity.sourceId) {
+                        observedSourceId = entity.sourceId
+                        sourceJob?.cancel()
+                        sourceJob = viewModelScope.launch {
+                            repository.observeFeedSource(entity.sourceId).collect { source ->
+                                if (source != null) {
+                                    _uiState.update { it.copy(isVideoMode = source.preferVideo) }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -314,11 +335,59 @@ class PlayerViewModel(
         eventBus.setTrackAutoSkipDisabled(mediaId, !currentlyDisabled)
     }
 
+    /**
+     * Switches the active YouTube item between Video and Audio-Only modes while
+     * preserving the exact playback position and persisting the channel preference.
+     */
+    fun setYouTubeVideoMode(preferVideo: Boolean) {
+        val item = _uiState.value.currentItem ?: return
+        if (item.type != MediaItemEntity.TYPE_YOUTUBE) return
+        val mc = controller ?: return
+
+        val resumePositionMs = mc.currentPosition.coerceAtLeast(0L)
+        val wasPlaying = mc.isPlaying
+        val currentIndex = mc.currentMediaItemIndex
+
+        _uiState.update { it.copy(isVideoMode = preferVideo, isBuffering = true) }
+
+        viewModelScope.launch {
+            repository.savePlaybackPosition(item.id, resumePositionMs)
+            repository.setChannelPreferVideo(item.sourceId, preferVideo)
+
+            val updatedUri = repository.buildPlaybackUri(item, preferVideo = preferVideo)
+            val updatedMediaItem = item.toMedia3Item(updatedUri)
+
+            if (currentIndex >= 0 && currentIndex < mc.mediaItemCount) {
+                mc.replaceMediaItem(currentIndex, updatedMediaItem)
+                mc.seekTo(currentIndex, resumePositionMs)
+            } else {
+                mc.setMediaItem(updatedMediaItem, resumePositionMs)
+            }
+            mc.prepare()
+            if (wasPlaying) {
+                mc.play()
+            }
+        }
+    }
+
+    fun onChannelVideoPreferenceChanged(sourceId: String, preferVideo: Boolean) {
+        val current = _uiState.value.currentItem
+        if (current != null &&
+            current.type == MediaItemEntity.TYPE_YOUTUBE &&
+            current.sourceId == sourceId &&
+            _uiState.value.isVideoMode != preferVideo
+        ) {
+            setYouTubeVideoMode(preferVideo)
+        }
+    }
+
     override fun onCleared() {
         positionJob?.cancel()
         segmentJob?.cancel()
         itemJob?.cancel()
+        sourceJob?.cancel()
         sleepTimerJob?.cancel()
+        _player.value = null
         controller?.removeListener(playerListener)
         controllerFuture?.let { MediaController.releaseFuture(it) }
         super.onCleared()

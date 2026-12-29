@@ -17,7 +17,8 @@ data class FeedSourceEntity(
     val outroSkipSec: Int = 0,
     val autoDownloadEnabled: Boolean = false,
     val autoDownloadCount: Int = 1,
-    val deletePolicy: String = DownloadDeletePolicy.USE_GLOBAL.id
+    val deletePolicy: String = DownloadDeletePolicy.USE_GLOBAL.id,
+    val preferVideo: Boolean = false
 ) {
     companion object {
         const val TYPE_PODCAST_RSS = "PODCAST_RSS"

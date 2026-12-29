@@ -80,6 +80,17 @@ class YouTubeStreamUrlCacheTest {
     }
 
     @Test
+    fun `YouTubeLazyUri round-trips video mode flag`() {
+        val originalId = "vid98765432"
+        val originalUrl = "https://www.youtube.com/watch?v=vid98765432"
+
+        val builtVideo = YouTubeLazyUri.build(originalId, originalUrl, preferVideo = true)
+        val parsedVideo = YouTubeLazyUri.parse(builtVideo)
+
+        assertEquals(YouTubeLazyUri.Target(originalId, originalUrl, preferVideo = true), parsedVideo)
+    }
+
+    @Test
     fun `YouTubeLazyUri returns null for direct HTTP or file URLs`() {
         assertNull(YouTubeLazyUri.parse("https://example.com/episode.mp3"))
         assertNull(YouTubeLazyUri.parse("file:///storage/emulated/0/ep.mp3"))

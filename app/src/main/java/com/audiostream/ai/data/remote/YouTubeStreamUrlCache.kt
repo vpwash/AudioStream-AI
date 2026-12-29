@@ -54,13 +54,15 @@ object YouTubeLazyUri {
 
     data class Target(
         val videoId: String,
-        val videoUrl: String
+        val videoUrl: String,
+        val preferVideo: Boolean = false
     )
 
-    fun build(videoId: String, videoUrl: String): String {
+    fun build(videoId: String, videoUrl: String, preferVideo: Boolean = false): String {
         val encodedId = URLEncoder.encode(videoId, StandardCharsets.UTF_8.name())
         val encodedUrl = URLEncoder.encode(videoUrl, StandardCharsets.UTF_8.name())
-        return "$SCHEME://video?id=$encodedId&url=$encodedUrl"
+        val modeSuffix = if (preferVideo) "&mode=video" else ""
+        return "$SCHEME://video?id=$encodedId&url=$encodedUrl$modeSuffix"
     }
 
     fun parse(rawUri: String): Target? {
@@ -70,6 +72,7 @@ object YouTubeLazyUri {
 
         var videoId: String? = null
         var videoUrl: String? = null
+        var preferVideo = false
         for (pair in query.split("&")) {
             val eqIndex = pair.indexOf('=')
             if (eqIndex <= 0) continue
@@ -78,10 +81,11 @@ object YouTubeLazyUri {
             when (key) {
                 "id" -> videoId = value
                 "url" -> videoUrl = value
+                "mode" -> preferVideo = value.equals("video", ignoreCase = true)
             }
         }
         val id = videoId?.takeIf { it.isNotBlank() } ?: return null
         val url = videoUrl?.takeIf { it.isNotBlank() } ?: return null
-        return Target(videoId = id, videoUrl = url)
+        return Target(videoId = id, videoUrl = url, preferVideo = preferVideo)
     }
 }

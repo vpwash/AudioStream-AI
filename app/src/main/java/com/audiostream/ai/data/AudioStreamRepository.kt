@@ -55,6 +55,11 @@ class AudioStreamRepository(
 
     suspend fun getMediaItem(mediaId: String): MediaItemEntity? = mediaDao.getById(mediaId)
     suspend fun getFeedSource(sourceId: String): FeedSourceEntity? = feedDao.getById(sourceId)
+    fun observeFeedSource(sourceId: String): Flow<FeedSourceEntity?> = feedDao.observeById(sourceId)
+
+    suspend fun setChannelPreferVideo(sourceId: String, preferVideo: Boolean) = withContext(Dispatchers.IO) {
+        feedDao.updatePreferVideo(sourceId, preferVideo)
+    }
 
     suspend fun updateShowDefaults(
         sourceId: String,
@@ -469,13 +474,20 @@ class AudioStreamRepository(
         return segments
     }
 
-    fun buildPlaybackUri(item: MediaItemEntity): String {
+    fun buildPlaybackUri(item: MediaItemEntity, preferVideo: Boolean = false): String {
+        if (item.type == MediaItemEntity.TYPE_YOUTUBE && preferVideo) {
+            return YouTubeLazyUri.build(
+                videoId = item.id,
+                videoUrl = item.remoteUrl,
+                preferVideo = true
+            )
+        }
         val localFile = item.localFilePath?.let { File(it) }
         if (localFile != null && localFile.exists()) {
             return localFile.toURI().toString()
         }
         return if (item.type == MediaItemEntity.TYPE_YOUTUBE) {
-            YouTubeLazyUri.build(videoId = item.id, videoUrl = item.remoteUrl)
+            YouTubeLazyUri.build(videoId = item.id, videoUrl = item.remoteUrl, preferVideo = false)
         } else {
             item.remoteUrl
         }

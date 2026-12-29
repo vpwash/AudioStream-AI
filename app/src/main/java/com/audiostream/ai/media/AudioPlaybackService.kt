@@ -72,13 +72,21 @@ class AudioPlaybackService : MediaLibraryService() {
             if (target != null) {
                 val resolvedUrl = try {
                     runBlocking(Dispatchers.IO) {
-                        container.youTubeRepository.resolveAudioStreamUrlCached(
-                            videoId = target.videoId,
-                            videoUrl = target.videoUrl
-                        )
+                        if (target.preferVideo) {
+                            container.youTubeRepository.resolveVideoStreamUrlCached(
+                                videoId = target.videoId,
+                                videoUrl = target.videoUrl
+                            )
+                        } else {
+                            container.youTubeRepository.resolveAudioStreamUrlCached(
+                                videoId = target.videoId,
+                                videoUrl = target.videoUrl
+                            )
+                        }
                     }
                 } catch (e: Exception) {
-                    throw IOException("Failed to resolve YouTube audio stream for ${target.videoId}", e)
+                    val modeLabel = if (target.preferVideo) "video" else "audio"
+                    throw IOException("Failed to resolve YouTube $modeLabel stream for ${target.videoId}", e)
                 }
                 dataSpec.withUri(Uri.parse(resolvedUrl))
             } else {
@@ -355,7 +363,17 @@ class AudioPlaybackService : MediaLibraryService() {
                     val localConfigUri = requested.localConfiguration?.uri
                     val entity = container.repository.getMediaItem(requested.mediaId)
                     if (entity != null) {
-                        val lazyOrDirectUri = container.repository.buildPlaybackUri(entity)
+                        val explicitTarget = localConfigUri?.toString()?.let { YouTubeLazyUri.parse(it) }
+                        val preferVideo = if (entity.type == MediaItemEntity.TYPE_YOUTUBE) {
+                            explicitTarget?.preferVideo
+                                ?: (container.repository.getFeedSource(entity.sourceId)?.preferVideo == true)
+                        } else {
+                            false
+                        }
+                        val lazyOrDirectUri = container.repository.buildPlaybackUri(
+                            item = entity,
+                            preferVideo = preferVideo
+                        )
                         entity.toMedia3Item(lazyOrDirectUri)
                     } else if (localConfigUri != null) {
                         requested
