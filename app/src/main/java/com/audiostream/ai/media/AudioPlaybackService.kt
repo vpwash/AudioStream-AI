@@ -34,6 +34,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -104,6 +107,7 @@ class AudioPlaybackService : MediaLibraryService() {
             .build()
 
         player = exoPlayer
+        _activePlayer.value = exoPlayer
 
         val forwardingPlayer = SeekSkipForwardingPlayer(
             wrappedPlayer = exoPlayer,
@@ -266,6 +270,7 @@ class AudioPlaybackService : MediaLibraryService() {
     override fun onDestroy() {
         autoSkipController?.stop()
         releaseVoiceBoost()
+        _activePlayer.value = null
         mediaLibrarySession?.release()
         mediaLibrarySession = null
         sessionPlayer = null
@@ -360,10 +365,10 @@ class AudioPlaybackService : MediaLibraryService() {
         ): ListenableFuture<MutableList<MediaItem>> {
             return serviceScope.future(Dispatchers.IO) {
                 mediaItems.mapNotNull { requested ->
-                    val localConfigUri = requested.localConfiguration?.uri
+                    val requestedUri = requested.requestMetadata.mediaUri ?: requested.localConfiguration?.uri
                     val entity = container.repository.getMediaItem(requested.mediaId)
                     if (entity != null) {
-                        val explicitTarget = localConfigUri?.toString()?.let { YouTubeLazyUri.parse(it) }
+                        val explicitTarget = requestedUri?.toString()?.let { YouTubeLazyUri.parse(it) }
                         val preferVideo = if (entity.type == MediaItemEntity.TYPE_YOUTUBE) {
                             explicitTarget?.preferVideo
                                 ?: (container.repository.getFeedSource(entity.sourceId)?.preferVideo == true)
@@ -375,8 +380,8 @@ class AudioPlaybackService : MediaLibraryService() {
                             preferVideo = preferVideo
                         )
                         entity.toMedia3Item(lazyOrDirectUri)
-                    } else if (localConfigUri != null) {
-                        requested
+                    } else if (requestedUri != null) {
+                        requested.buildUpon().setUri(requestedUri).build()
                     } else {
                         null
                     }
@@ -389,5 +394,8 @@ class AudioPlaybackService : MediaLibraryService() {
         const val SEEK_BACK_INCREMENT_MS = 15_000L
         const val SEEK_FORWARD_INCREMENT_MS = 30_000L
         const val VOICE_BOOST_GAIN_MB = 750 // +7.5 dB speech clarity boost
+
+        private val _activePlayer = MutableStateFlow<Player?>(null)
+        val activePlayer: StateFlow<Player?> = _activePlayer.asStateFlow()
     }
 }

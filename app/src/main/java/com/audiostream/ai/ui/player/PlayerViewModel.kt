@@ -70,8 +70,7 @@ class PlayerViewModel(
     private val _uiState = MutableStateFlow(PlayerUiState())
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
 
-    private val _player = MutableStateFlow<Player?>(null)
-    val playerFlow: StateFlow<Player?> = _player.asStateFlow()
+    val playerFlow: StateFlow<Player?> = AudioPlaybackService.activePlayer
 
     private val _skipToasts = MutableSharedFlow<SkipEvent>(extraBufferCapacity = 8)
     val skipToasts: SharedFlow<SkipEvent> = _skipToasts.asSharedFlow()
@@ -115,7 +114,6 @@ class PlayerViewModel(
                 runCatching {
                     val mc = future.get()
                     controller = mc
-                    _player.value = mc
                     mc.addListener(playerListener)
                     syncFromController(mc)
                     startPositionTicker()
@@ -387,7 +385,6 @@ class PlayerViewModel(
         itemJob?.cancel()
         sourceJob?.cancel()
         sleepTimerJob?.cancel()
-        _player.value = null
         controller?.removeListener(playerListener)
         controllerFuture?.let { MediaController.releaseFuture(it) }
         super.onCleared()

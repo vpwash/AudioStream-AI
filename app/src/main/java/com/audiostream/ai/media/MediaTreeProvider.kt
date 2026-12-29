@@ -143,7 +143,13 @@ class MediaTreeProvider(
                 .setMediaMetadata(metadata)
 
             if (!resolvedUri.isNullOrBlank()) {
-                builder.setUri(resolvedUri)
+                val parsedUri = Uri.parse(resolvedUri)
+                builder.setUri(parsedUri)
+                builder.setRequestMetadata(
+                    MediaItem.RequestMetadata.Builder()
+                        .setMediaUri(parsedUri)
+                        .build()
+                )
             } else if (localFilePath != null) {
                 builder.setUri(Uri.parse("file://$localFilePath"))
             }

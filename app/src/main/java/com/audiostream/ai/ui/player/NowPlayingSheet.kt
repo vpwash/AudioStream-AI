@@ -51,12 +51,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import android.view.LayoutInflater
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
+import com.audiostream.ai.R
 import com.audiostream.ai.data.local.entity.MediaItemEntity
 import com.audiostream.ai.data.local.entity.SkipSegmentEntity
 import com.audiostream.ai.ui.theme.AiCoreViolet
@@ -165,12 +166,10 @@ fun NowPlayingSheet(
                 ) {
                     AndroidView(
                         factory = { ctx ->
-                            PlayerView(ctx).apply {
-                                useController = false
-                                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                                setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
-                                this.player = player
-                            }
+                            val view = LayoutInflater.from(ctx)
+                                .inflate(R.layout.video_player_view, null, false) as PlayerView
+                            view.player = player
+                            view
                         },
                         update = { view ->
                             if (view.player !== player) {
