@@ -5,6 +5,8 @@ import com.audiostream.ai.data.local.entity.MediaItemEntity
 import com.audiostream.ai.ui.home.QueueOrganizer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.channel.ChannelInfo
 import org.schabi.newpipe.extractor.channel.ChannelInfoItem
@@ -30,7 +32,8 @@ data class ResolvedYouTubeVideo(
 )
 
 class YouTubeRepository(
-    private val streamUrlCache: YouTubeStreamUrlCache = YouTubeStreamUrlCache()
+    private val streamUrlCache: YouTubeStreamUrlCache = YouTubeStreamUrlCache(),
+    private val okHttpClient: OkHttpClient = OkHttpClient()
 ) {
     private val videoPlaybackCache = java.util.concurrent.ConcurrentHashMap<String, Pair<ResolvedYouTubeVideo, Long>>()
 
@@ -204,6 +207,74 @@ class YouTubeRepository(
                 fetchChannel(normalized)
             }
         }
+    }
+
+    /**
+     * Refreshes an existing subscribed YouTube channel or playlist.
+     * Uses YouTube's official Atom XML feed first (fast, exact publish timestamps,
+     * immune to Innertube/ReCaptcha rate limits), falling back to NewPipeExtractor.
+     */
+    suspend fun refreshSource(existing: FeedSourceEntity): ParsedYouTubeSource = withContext(Dispatchers.IO) {
+        val atomUrl = buildAtomFeedUrl(existing.id, existing.url)
+        if (atomUrl != null) {
+            val atomResult = runCatching {
+                val request = Request.Builder()
+                    .url(atomUrl)
+                    .header("User-Agent", "AudioStreamAI/1.0 (Android)")
+                    .build()
+                okHttpClient.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        throw IllegalStateException("YouTube Atom feed returned HTTP ${response.code}")
+                    }
+                    val body = response.body ?: throw IllegalStateException("Empty YouTube Atom feed")
+                    body.byteStream().use { stream ->
+                        YouTubeAtomFeedParser.parse(
+                            inputStream = stream,
+                            sourceId = existing.id,
+                            sourceType = existing.type,
+                            sourceUrl = existing.url,
+                            fallbackArtworkUrl = existing.artworkUrl
+                        )
+                    }
+                }
+            }.getOrNull()
+
+            if (atomResult != null && atomResult.items.isNotEmpty()) {
+                return@withContext atomResult
+            }
+        }
+
+        fetchFromUrl(existing.url)
+    }
+
+    internal fun buildAtomFeedUrl(sourceId: String, sourceUrl: String): String? {
+        val channelId = extractChannelId(sourceId, sourceUrl)
+        if (channelId != null) {
+            return "https://www.youtube.com/feeds/videos.xml?channel_id=$channelId"
+        }
+        val playlistId = extractPlaylistId(sourceId, sourceUrl)
+        if (playlistId != null) {
+            return "https://www.youtube.com/feeds/videos.xml?playlist_id=$playlistId"
+        }
+        return null
+    }
+
+    private fun extractChannelId(sourceId: String, sourceUrl: String): String? {
+        if (sourceId.startsWith("yt_ch_")) {
+            val candidate = sourceId.removePrefix("yt_ch_")
+            if (candidate.startsWith("UC") && candidate.length >= 20) return candidate
+        }
+        val match = Regex("""/channel/(UC[a-zA-Z0-9_-]{18,})""").find(sourceUrl)
+        return match?.groupValues?.getOrNull(1)
+    }
+
+    private fun extractPlaylistId(sourceId: String, sourceUrl: String): String? {
+        if (sourceId.startsWith("yt_pl_")) {
+            val candidate = sourceId.removePrefix("yt_pl_")
+            if (candidate.isNotBlank()) return candidate
+        }
+        val match = Regex("""[?&]list=([a-zA-Z0-9_-]+)""").find(sourceUrl)
+        return match?.groupValues?.getOrNull(1)
     }
 
     private fun fetchSingleVideo(videoUrl: String): ParsedYouTubeSource {

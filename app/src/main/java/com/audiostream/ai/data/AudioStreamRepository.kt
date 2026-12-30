@@ -175,9 +175,13 @@ class AudioStreamRepository(
                 addOrRefreshRss(source.url, existingSourceId = source.id)
                 mediaDao.getBySource(source.id).size
             } else if (source.id != YouTubeRepository.SINGLE_VIDEOS_SOURCE_ID) {
-                val parsed = youTubeRepository.fetchFromUrl(source.url)
+                val parsed = youTubeRepository.refreshSource(source)
                 upsertSourcePreservingSettings(
-                    parsed.source.copy(id = source.id, lastSyncedAt = System.currentTimeMillis())
+                    parsed.source.copy(
+                        id = source.id,
+                        artworkUrl = source.artworkUrl ?: parsed.source.artworkUrl,
+                        lastSyncedAt = System.currentTimeMillis()
+                    )
                 )
                 mediaDao.insertAllIgnore(parsed.items.map { it.copy(sourceId = source.id) })
                 enqueueAutoDownloadsForSource(source.id)
@@ -197,16 +201,20 @@ class AudioStreamRepository(
                     addOrRefreshRss(source.url, existingSourceId = source.id)
                     refreshed++
                 } else if (source.id != YouTubeRepository.SINGLE_VIDEOS_SOURCE_ID) {
-                    val parsed = youTubeRepository.fetchFromUrl(source.url)
+                    val parsed = youTubeRepository.refreshSource(source)
                     upsertSourcePreservingSettings(
-                        parsed.source.copy(id = source.id, lastSyncedAt = System.currentTimeMillis())
+                        parsed.source.copy(
+                            id = source.id,
+                            artworkUrl = source.artworkUrl ?: parsed.source.artworkUrl,
+                            lastSyncedAt = System.currentTimeMillis()
+                        )
                     )
                     mediaDao.insertAllIgnore(parsed.items.map { it.copy(sourceId = source.id) })
                     enqueueAutoDownloadsForSource(source.id)
                     refreshed++
                 }
-            } catch (_: Exception) {
-                // Skip failing feed without aborting refresh of remaining feeds
+            } catch (e: Exception) {
+                android.util.Log.w("AudioStreamRepository", "Failed refreshing feed ${source.title}: ${e.message}")
             }
         }
         refreshed
@@ -238,16 +246,20 @@ class AudioStreamRepository(
                 if (source.type == FeedSourceEntity.TYPE_PODCAST_RSS) {
                     addOrRefreshRss(source.url, existingSourceId = source.id)
                 } else {
-                    val parsed = youTubeRepository.fetchFromUrl(source.url)
+                    val parsed = youTubeRepository.refreshSource(source)
                     upsertSourcePreservingSettings(
-                        parsed.source.copy(id = source.id, lastSyncedAt = System.currentTimeMillis())
+                        parsed.source.copy(
+                            id = source.id,
+                            artworkUrl = source.artworkUrl ?: parsed.source.artworkUrl,
+                            lastSyncedAt = System.currentTimeMillis()
+                        )
                     )
                     mediaDao.insertAllIgnore(parsed.items.map { it.copy(sourceId = source.id) })
                     enqueueAutoDownloadsForSource(source.id)
                 }
                 refreshed++
-            } catch (_: Exception) {
-                // Skip failing feed without aborting remaining feeds
+            } catch (e: Exception) {
+                android.util.Log.w("AudioStreamRepository", "Failed background sync for ${source.title}: ${e.message}")
             }
         }
         enforceAllDeletionPolicies()

@@ -34,7 +34,7 @@ class AppContainer(application: Application) {
     val rssTranscriptFetcher: RssTranscriptFetcher = RssTranscriptFetcher(okHttpClient)
     val podcastSearchApi: PodcastSearchApi = PodcastSearchApi(okHttpClient)
     val sponsorBlockApi: SponsorBlockApi = SponsorBlockApi(okHttpClient)
-    val youTubeRepository: YouTubeRepository = YouTubeRepository()
+    val youTubeRepository: YouTubeRepository = YouTubeRepository(okHttpClient = okHttpClient)
     val whisperModelManager: WhisperModelManager = WhisperModelManager(application, okHttpClient)
     val appUpdateManager: AppUpdateManager = AppUpdateManager(application, okHttpClient)
     val playbackEventBus: PlaybackEventBus = PlaybackEventBus()

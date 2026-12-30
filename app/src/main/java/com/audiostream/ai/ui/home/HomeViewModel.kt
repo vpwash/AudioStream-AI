@@ -136,12 +136,19 @@ class HomeViewModel(
         initialValue = HomeUiState()
     )
 
+    private var lastAutoRefreshAtMs: Long = 0L
+
     init {
         checkAiCoreStatus()
     }
 
     fun onAppForegrounded() {
         checkAiCoreStatus()
+        val now = System.currentTimeMillis()
+        if (!isRefreshing.value && (now - lastAutoRefreshAtMs) >= AUTO_REFRESH_INTERVAL_MS) {
+            lastAutoRefreshAtMs = now
+            refreshFeeds()
+        }
         if (!preferences.autoScanAdsOnForeground.value || isScanningAds.value) return
         viewModelScope.launch {
             val pending = database.mediaDao().getPendingAdScan()
@@ -177,6 +184,7 @@ class HomeViewModel(
         if (isRefreshing.value) return
         viewModelScope.launch {
             isRefreshing.value = true
+            lastAutoRefreshAtMs = System.currentTimeMillis()
             val currentSource = uiState.value.selectedSourceId
             if (currentSource != null) {
                 runCatching { repository.refreshFeedById(currentSource) }
@@ -400,4 +408,8 @@ class HomeViewModel(
         val status: AiCoreStatus,
         val generatingInsightsForId: String?
     )
+
+    companion object {
+        private const val AUTO_REFRESH_INTERVAL_MS = 15L * 60L * 1000L
+    }
 }
