@@ -277,6 +277,18 @@ class PlayerViewModel(
         if (mc.isPlaying) mc.pause() else mc.play()
     }
 
+    fun stopPlayback() {
+        val mc = controller ?: return
+        val mediaId = _uiState.value.currentMediaId
+        val pos = mc.currentPosition.coerceAtLeast(0L)
+        mc.pause()
+        if (mediaId != null) {
+            viewModelScope.launch {
+                repository.savePlaybackPosition(mediaId, pos)
+            }
+        }
+    }
+
     fun seekTo(positionMs: Long) {
         eventBus.recordManualScrub()
         val mc = controller ?: return

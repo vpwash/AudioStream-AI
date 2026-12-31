@@ -22,6 +22,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -37,6 +38,7 @@ import com.audiostream.ai.ui.feeds.FeedsScreen
 import com.audiostream.ai.ui.feeds.FeedsViewModel
 import com.audiostream.ai.ui.home.HomeScreen
 import com.audiostream.ai.ui.home.HomeViewModel
+import com.audiostream.ai.ui.player.FullscreenVideoOverlay
 import com.audiostream.ai.ui.player.MiniPlayer
 import com.audiostream.ai.ui.player.NowPlayingSheet
 import com.audiostream.ai.ui.player.PlayerViewModel
@@ -76,8 +78,15 @@ fun AudioStreamApp(
     val playerState by playerViewModel.uiState.collectAsStateWithLifecycle()
     val activePlayer by playerViewModel.playerFlow.collectAsStateWithLifecycle()
 
-    var showNowPlaying by remember { mutableStateOf(false) }
+    var showNowPlaying by rememberSaveable { mutableStateOf(false) }
+    var isFullscreenVideo by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(playerState.isVideoMode, playerState.currentItem?.id) {
+        if (!playerState.isVideoMode || playerState.currentItem == null) {
+            isFullscreenVideo = false
+        }
+    }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -236,7 +245,21 @@ fun AudioStreamApp(
         }
     }
 
-    if (showNowPlaying && playerState.currentItem != null) {
+    if (isFullscreenVideo && playerState.isVideoMode && playerState.currentItem != null && activePlayer != null) {
+        FullscreenVideoOverlay(
+            state = playerState,
+            player = activePlayer!!,
+            onExitFullscreen = { isFullscreenVideo = false },
+            onTogglePlayPause = playerViewModel::togglePlayPause,
+            onStop = {
+                playerViewModel.stopPlayback()
+                isFullscreenVideo = false
+            },
+            onReplay = playerViewModel::replay15,
+            onForward = playerViewModel::forward30,
+            onSeek = playerViewModel::seekTo
+        )
+    } else if (showNowPlaying && playerState.currentItem != null) {
         NowPlayingSheet(
             state = playerState,
             player = activePlayer,
@@ -252,6 +275,7 @@ fun AudioStreamApp(
             onToggleSkipSilence = playerViewModel::toggleSkipSilence,
             onToggleVoiceBoost = playerViewModel::toggleVoiceBoost,
             onSetVideoMode = playerViewModel::setYouTubeVideoMode,
+            onEnterFullscreen = { isFullscreenVideo = true },
             onGenerateInsights = homeViewModel::generateInsightsForEpisode
         )
     }
