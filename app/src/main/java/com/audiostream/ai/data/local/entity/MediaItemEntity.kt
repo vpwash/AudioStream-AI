@@ -37,7 +37,8 @@ data class MediaItemEntity(
     val aiSummaryJson: String? = null,
     val downloadedAt: Long = 0L,
     val transcriptUrl: String? = null,
-    val transcriptMimeType: String? = null
+    val transcriptMimeType: String? = null,
+    val description: String? = null
 ) {
     companion object {
         const val TYPE_PODCAST = "PODCAST"

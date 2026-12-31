@@ -1,5 +1,6 @@
 package com.audiostream.ai.ui.home
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -24,6 +25,8 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -38,6 +41,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -431,6 +435,7 @@ private fun EpisodeCard(
 ) {
     val badgeColor = if (item.type == MediaItemEntity.TYPE_YOUTUBE) SponsorAmber else Indigo400
     var showMenu by remember { mutableStateOf(false) }
+    var isExpanded by remember(item.id) { mutableStateOf(false) }
 
     val progressFraction = if (!item.isPlayed && item.lastPositionMs > 0L && item.durationMs > 0L) {
         (item.lastPositionMs.toFloat() / item.durationMs.toFloat()).coerceIn(0f, 1f)
@@ -458,7 +463,7 @@ private fun EpisodeCard(
             .alpha(if (item.isPlayed && !isPlayingCurrent) 0.68f else 1f)
             .clip(RoundedCornerShape(16.dp))
             .background(if (isPlayingCurrent) Indigo950 else Slate900)
-            .clickable(onClick = onPlay)
+            .clickable { isExpanded = !isExpanded }
     ) {
         Row(
             modifier = Modifier
@@ -680,6 +685,41 @@ private fun EpisodeCard(
                     imageVector = if (isPlayingCurrent) Icons.Rounded.GraphicEq else Icons.Rounded.PlayArrow,
                     contentDescription = "Play",
                     tint = Slate50
+                )
+            }
+        }
+
+        AnimatedVisibility(visible = isExpanded) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 14.dp, end = 14.dp, bottom = 12.dp)
+            ) {
+                HorizontalDivider(color = Slate800)
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Episode Details",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Indigo400,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.ExpandLess,
+                        contentDescription = "Collapse details",
+                        tint = Slate400,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = item.description?.takeIf { it.isNotBlank() }
+                        ?: "No episode details available yet. Tap Refresh to fetch show notes from the feed.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Slate200
                 )
             }
         }

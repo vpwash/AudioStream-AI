@@ -184,6 +184,11 @@ class AudioStreamRepository(
                     )
                 )
                 mediaDao.insertAllIgnore(parsed.items.map { it.copy(sourceId = source.id) })
+                parsed.items.forEach { item ->
+                    if (!item.description.isNullOrBlank()) {
+                        mediaDao.updateDescription(item.id, item.description)
+                    }
+                }
                 enqueueAutoDownloadsForSource(source.id)
                 mediaDao.getBySource(source.id).size
             } else {
@@ -210,6 +215,11 @@ class AudioStreamRepository(
                         )
                     )
                     mediaDao.insertAllIgnore(parsed.items.map { it.copy(sourceId = source.id) })
+                    parsed.items.forEach { item ->
+                        if (!item.description.isNullOrBlank()) {
+                            mediaDao.updateDescription(item.id, item.description)
+                        }
+                    }
                     enqueueAutoDownloadsForSource(source.id)
                     refreshed++
                 }
@@ -335,6 +345,9 @@ class AudioStreamRepository(
                     url = episode.transcriptUrl,
                     mimeType = episode.transcriptMimeType
                 )
+            }
+            if (!episode.description.isNullOrBlank()) {
+                mediaDao.updateDescription(episode.id, episode.description)
             }
         }
         enqueueAutoDownloadsForSource(parsed.source.id)

@@ -45,6 +45,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -447,6 +451,47 @@ fun NowPlayingSheet(
                         selected = isSelected,
                         onClick = { onSleepTimerSelected(mins) },
                         label = { Text(label) }
+                    )
+                }
+            }
+
+            // Episode Details / Show Notes from RSS or YouTube
+            val episodeDescription = item.description?.takeIf { it.isNotBlank() }
+            if (episodeDescription != null) {
+                var notesExpanded by androidx.compose.runtime.remember(item.id) {
+                    androidx.compose.runtime.mutableStateOf(false)
+                }
+                Spacer(modifier = Modifier.height(18.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Slate800)
+                        .clickable { notesExpanded = !notesExpanded }
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Episode Details",
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = if (notesExpanded) "Show less" else "Show more",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Indigo400
+                        )
+                    }
+                    Text(
+                        text = episodeDescription,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Slate200,
+                        maxLines = if (notesExpanded) Int.MAX_VALUE else 5,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }

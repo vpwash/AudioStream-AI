@@ -112,4 +112,32 @@ class PodcastRssParserTest {
         assertEquals("text/vtt", parsed.episodes[0].transcriptMimeType)
         assertEquals(null, parsed.episodes[1].transcriptUrl)
     }
+
+    @Test
+    fun `parses and cleans HTML episode show notes from RSS`() {
+        val rss = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+              <channel>
+                <title>Show Notes Cast</title>
+                <item>
+                  <title>Deep Dive</title>
+                  <guid>ep-notes-1</guid>
+                  <description>Short summary.</description>
+                  <content:encoded><![CDATA[<p>Welcome to our <b>deep dive</b> &amp; Q&amp;A!</p><ul><li>Topic one</li><li>Topic two</li></ul>]]></content:encoded>
+                  <enclosure url="https://example.com/ep.mp3" type="audio/mpeg" length="100" />
+                </item>
+              </channel>
+            </rss>
+        """.trimIndent()
+
+        val parsed = parser.parseRss(
+            inputStream = ByteArrayInputStream(rss.toByteArray()),
+            feedUrl = "https://example.com/notes.xml",
+            parserProvider = { KXmlParser() }
+        )
+
+        val desc = parsed.episodes[0].description
+        assertEquals("Welcome to our deep dive & Q&A!\n\n• Topic one\n\n• Topic two", desc)
+    }
 }

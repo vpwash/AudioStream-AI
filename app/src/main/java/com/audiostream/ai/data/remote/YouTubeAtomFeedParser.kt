@@ -45,6 +45,7 @@ object YouTubeAtomFeedParser {
         var entryPublishedMs = 0L
         var entryThumbnailUrl: String? = null
         var entryVideoUrl: String? = null
+        var entryDescription: String? = null
 
         var eventType = parser.eventType
         while (eventType != XmlPullParser.END_DOCUMENT) {
@@ -61,6 +62,7 @@ object YouTubeAtomFeedParser {
                             entryPublishedMs = 0L
                             entryThumbnailUrl = null
                             entryVideoUrl = null
+                            entryDescription = null
                         }
                         "author" -> inAuthor = true
                         "link" -> {
@@ -94,6 +96,7 @@ object YouTubeAtomFeedParser {
                                 "published" -> if (entryPublishedMs == 0L) {
                                     entryPublishedMs = parseIsoTimestampMs(text)
                                 }
+                                "description" -> if (entryDescription.isNullOrBlank()) entryDescription = text
                             }
                         } else {
                             when (currentTag) {
@@ -129,7 +132,8 @@ object YouTubeAtomFeedParser {
                                         artworkUrl = thumb,
                                         durationMs = 0L,
                                         publishedAt = if (entryPublishedMs > 0L) entryPublishedMs else System.currentTimeMillis(),
-                                        remoteUrl = url
+                                        remoteUrl = url,
+                                        description = entryDescription?.takeIf { it.isNotBlank() }
                                     )
                                 )
                             }

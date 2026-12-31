@@ -53,6 +53,9 @@ class PodcastRssParser {
         var itemTranscriptUrl: String? = null
         var itemTranscriptMime: String? = null
         var itemTranscriptPriority = Int.MAX_VALUE
+        var itemDescription: String? = null
+        var itemContentEncoded: String? = null
+        var itemItunesSummary: String? = null
 
         var currentTag: String? = null
         var currentNamespace: String? = null
@@ -80,6 +83,9 @@ class PodcastRssParser {
                             itemTranscriptUrl = null
                             itemTranscriptMime = null
                             itemTranscriptPriority = Int.MAX_VALUE
+                            itemDescription = null
+                            itemContentEncoded = null
+                            itemItunesSummary = null
                         }
                         "image" -> {
                             if (ns.contains("itunes") || parser.getAttributeValue(null, "href") != null) {
@@ -129,6 +135,9 @@ class PodcastRssParser {
                                     itemDurationMs = parseDurationMs(text)
                                 }
                                 "pubdate" -> itemPublishedAt = parsePubDate(text)
+                                "description" -> if (itemDescription.isNullOrBlank()) itemDescription = text
+                                "encoded" -> if (itemContentEncoded.isNullOrBlank()) itemContentEncoded = text
+                                "summary" -> if (itemItunesSummary.isNullOrBlank()) itemItunesSummary = text
                             }
                         } else if (inChannel) {
                             when (currentTag) {
@@ -149,6 +158,11 @@ class PodcastRssParser {
                                 val stableId = UUID.nameUUIDFromBytes(
                                     "${sourceId}|${itemGuid ?: itemEnclosureUrl}".toByteArray()
                                 ).toString()
+                                val rawNotes = listOfNotNull(itemContentEncoded, itemDescription, itemItunesSummary)
+                                    .maxByOrNull { it.length }
+                                val cleanedDescription = rawNotes
+                                    ?.let { cleanHtmlDescription(it) }
+                                    ?.takeIf { it.isNotBlank() }
                                 episodes.add(
                                     MediaItemEntity(
                                         id = stableId,
@@ -161,7 +175,8 @@ class PodcastRssParser {
                                         publishedAt = if (itemPublishedAt > 0L) itemPublishedAt else System.currentTimeMillis(),
                                         remoteUrl = itemEnclosureUrl,
                                         transcriptUrl = itemTranscriptUrl,
-                                        transcriptMimeType = itemTranscriptMime
+                                        transcriptMimeType = itemTranscriptMime,
+                                        description = cleanedDescription
                                     )
                                 )
                             }
@@ -275,6 +290,29 @@ class PodcastRssParser {
                 mime.contains("json") || lowerUrl.endsWith(".json") -> 30 + captionBonus
                 else -> Int.MAX_VALUE
             }
+        }
+
+        fun cleanHtmlDescription(raw: String): String {
+            return raw
+                .replace(Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE), "\n")
+                .replace(Regex("""</(p|div|li|h[1-6])>""", RegexOption.IGNORE_CASE), "\n\n")
+                .replace(Regex("""<li[^>]*>""", RegexOption.IGNORE_CASE), "• ")
+                .replace(Regex("""<[^>]+>"""), "")
+                .replace("&nbsp;", " ")
+                .replace("&amp;", "&")
+                .replace("&quot;", "\"")
+                .replace("&#39;", "'")
+                .replace("&apos;", "'")
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&#8217;", "'")
+                .replace("&#8220;", "\"")
+                .replace("&#8221;", "\"")
+                .replace("&#8211;", "–")
+                .replace("&#8212;", "—")
+                .replace(Regex("""[ \t]+\n"""), "\n")
+                .replace(Regex("""\n{3,}"""), "\n\n")
+                .trim()
         }
     }
 }

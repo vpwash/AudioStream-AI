@@ -68,6 +68,9 @@ interface MediaDao {
     @Query("UPDATE media_items SET transcriptUrl = :url, transcriptMimeType = :mimeType WHERE id = :id")
     suspend fun updateTranscriptMetadata(id: String, url: String?, mimeType: String?)
 
+    @Query("UPDATE media_items SET description = :description WHERE id = :id")
+    suspend fun updateDescription(id: String, description: String?)
+
     @Query(
         "SELECT * FROM media_items WHERE (downloadStatus = 'DOWNLOADED' OR transcriptUrl IS NOT NULL) " +
             "AND transcriptionStatus IN ('PENDING', 'FAILED') ORDER BY publishedAt DESC"
